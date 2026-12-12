@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'includes/ticket_badges.html' import priority_badge, overdue_badge %}
 {% block content %}
 
 
@@ -26,6 +27,7 @@
               <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
               <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
               <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
+              <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
               <select name="site_filter" class="form-select-box form-select" onchange="this.form.submit()">
                   <option value="">All Sites</option>
                   {% for site in sites %}
@@ -44,6 +46,7 @@
               <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
               <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
               <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
+              <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
               <select name="status_filter" class="form-select-box form-select" onchange="this.form.submit()">
                 <option value="">All Statuses</option>
                 {% for raw, display in statuses %}
@@ -54,6 +57,24 @@
             </select>
 
           </form>
+          </div>
+          <div class="col">
+            <label for="priority_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Priority</label>
+            <form method="get" class="d-flex">
+              <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
+              <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
+              <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
+              <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
+              <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
+              <select name="priority_filter" id="priority_filter" class="form-select-box form-select" onchange="this.form.submit()">
+                <option value="">All Priorities</option>
+                {% for raw, display in priorities %}
+                    <option value="{{ raw }}" {% if request.args.get('priority_filter', '') == raw %}selected{% endif %}>
+                        {{ display }}
+                    </option>
+                {% endfor %}
+              </select>
+            </form>
           </div>
       </div>
 
@@ -66,6 +87,8 @@
             <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
             <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
             <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
+
+            <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
 
             <select name="assigned_user_filter" class="form-select-box form-select" onchange="this.form.submit()">
                 <option value="">All Users</option>
@@ -86,6 +109,8 @@
             <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
             <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
             <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
+
+            <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
 
             <select name="category_filter" class="form-select-box form-select" onchange="this.form.submit()">
                 <option value="">All Categories</option>
@@ -139,6 +164,7 @@
         <th class="text-uppercase text-xxs font-weight-bolder">Site</th>
         <th class="text-uppercase text-xxs font-weight-bolder">Name</th>
         <th class="text-uppercase text-xxs font-weight-bolder">Assigned to</th>
+        <th class="text-uppercase text-xxs font-weight-bolder">Priority</th>
         <th class="text-uppercase text-xxs font-weight-bolder">Status</th>
         <th class="text-uppercase text-xxs font-weight-bolder">Date</th>
         <th class="text-uppercase text-xxs font-weight-bolder text-end">Actions</th>
@@ -181,12 +207,16 @@
           </span>
         </td>
         <td>
+          {{ priority_badge(ticket) }}
+        </td>
+        <td>
           <span class="badge
             {% if ticket.tck_status[2:] == 'pending' %} bg-warning
             {% elif ticket.tck_status[2:] == 'progress' %} bg-info
             {% else %} bg-success {% endif %}">
             {{ ticket.tck_status[2:] | capitalize }}
           </span>
+          {{ overdue_badge(ticket) }}
         </td>
         <td>
           <span class="text-secondary text-xs font-weight-bold">{{ ticket.created_at | localtime('%m-%d-%Y') }}</span>

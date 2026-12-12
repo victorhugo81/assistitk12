@@ -1,9 +1,9 @@
 from flask_wtf import FlaskForm
 from wtforms import StringField, PasswordField, SubmitField, SelectField, TextAreaField, FieldList, FormField, BooleanField, RadioField, DateTimeField, IntegerField
-from wtforms.validators import DataRequired, Email, Length, Optional
+from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from datetime import datetime
-from .models import TicketStatus
+from .models import TicketStatus, TicketPriority
 
 class LoginForm(FlaskForm):
     email = StringField('Email:', validators=[DataRequired(), Email()])
@@ -84,7 +84,16 @@ class TicketForm(FlaskForm):
     assigned_to_id = SelectField('Assign To', choices=[], coerce=int, validators=[Optional()])
     attachment = FileField('Attach Image')
     escalate = BooleanField('Escalate Ticket')
+    priority = SelectField('Priority', choices=TicketPriority.CHOICES, default=TicketPriority.NORMAL, validators=[DataRequired()])
     submit = SubmitField('Submit')
+
+
+class SLAConfigForm(FlaskForm):
+    # Hours from ticket creation until it is due. 8760 h = 1 year.
+    sla_urgent_hours = IntegerField('Urgent', validators=[DataRequired(), NumberRange(min=1, max=8760)])
+    sla_normal_hours = IntegerField('Normal', validators=[DataRequired(), NumberRange(min=1, max=8760)])
+    sla_low_hours = IntegerField('Low', validators=[DataRequired(), NumberRange(min=1, max=8760)])
+    submit_sla = SubmitField('Save SLA Settings')
 
 
 class TitleForm(FlaskForm):

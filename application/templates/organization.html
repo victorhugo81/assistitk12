@@ -33,6 +33,12 @@
               </a>
             </li>
             <li class="nav-item secondary-nav">
+              <a class="nav-link text-dark d-flex" data-scroll="" href="#sla-config">
+                <i class="material-symbols-rounded text-lg me-2">timer</i>
+                <span class="text-sm">Ticket SLA</span>
+              </a>
+            </li>
+            <li class="nav-item secondary-nav">
               <a class="nav-link text-dark d-flex" data-scroll="" href="#email-config">
                 <i class="material-symbols-rounded text-lg me-2">mail</i>
                 <span class="text-sm">Email Configuration</span>
@@ -78,6 +84,35 @@
         </div>
     </div>
     <!-- End General Settings form -->
+
+    <hr class="mx-4">
+
+    <!-- SLA Configuration form -->
+    <div class="card-body align-items-center" id="sla-config">
+        <div class="container-md align-items-center">
+            <h3 class="subtitle-misc">
+            <span class="text-white">Ticket SLA</span></h3>
+            <p class="text-sm text-muted mb-3 pt-4">How many hours a ticket of each priority has, from when it's created, before it's marked overdue. Hours run around the clock, including nights and weekends (72 hours = 3 days, 168 hours = 7 days). Changes apply to tickets created or re-prioritized from now on.</p>
+            <form method="POST" action="{{ url_for('routes.sla_config') }}">
+              {{ sla_form.csrf_token }}
+                <div class="row">
+                    {% for field in [sla_form.sla_urgent_hours, sla_form.sla_normal_hours, sla_form.sla_low_hours] %}
+                    <div class="col-md-4">
+                        <div class="mb-3">
+                            <label class="form-label" for="{{ field.id }}">{{ field.label.text }} (hours)</label>
+                            {{ field(class="form-control", type="number", min="1", max="8760", step="1") }}
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                <div class="input-group input-group-outline justify-content-end gap-2">
+                    {{ sla_form.submit_sla(class="btn bg-gradient-main add-table-button shadow-dark px-3") }}
+                    <a type="button" class="btn reset-button-box shadow-dark" href="{{ url_for('routes.organization') }}">Cancel</a>
+                </div>
+            </form>
+        </div>
+    </div>
+    <!-- End SLA Configuration form -->
 
     <hr class="mx-4">
 

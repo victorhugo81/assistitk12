@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ticket priority (Urgent, Normal, Low) and SLA tracking. Requesters choose a priority when filing; only Admin, Specialist and Technician can change it later. Each ticket gets a due time from its priority's SLA (defaults 4 hours / 72 hours / 168 hours, set by admins under Organization → Ticket SLA). Open tickets past their due time are flagged Overdue in the ticket list, on the ticket page, and in a dashboard alert. The ticket list gains a priority filter and an "Overdue" status filter, and now sorts open tickets by escalation, then priority, then due time. New-ticket and assignment emails include the priority. Requires migration `e5b8c2d94a17`: existing tickets become Normal priority, due 72 hours after they were created.
 - GitHub Actions CI (`.github/workflows/ci.yml`): runs the test suite and `pip-audit` on pushes to `main`, pull requests, and weekly.
 
 ### Changed

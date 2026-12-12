@@ -76,6 +76,9 @@ def index():
     # Calculate the total count
     total_count = pending_count + in_progress_count + completed_count
 
+    # Open tickets past their SLA due time, with the same role/site/year scoping
+    overdue_count = Ticket.query.filter(Ticket.overdue_clause(), *query_filter).count()
+
     # Query to get the top 5 most popular titles with filters applied
     top_titles_query = (
         db.session.query(Title.id, Title.title_name, func.count(Ticket.id).label('ticket_count'))
@@ -124,6 +127,7 @@ def index():
         in_progress_count=in_progress_count,
         completed_count=completed_count,
         total_count=total_count,
+        overdue_count=overdue_count,
         top_titles=top_titles,
         months=months,
         counts=counts,

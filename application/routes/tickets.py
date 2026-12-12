@@ -7,7 +7,7 @@ from flask import render_template, redirect, url_for, request, flash, abort, cur
 from flask_limiter.util import get_remote_address
 from flask_login import login_required, current_user
 from flask_paginate import Pagination, get_page_args
-from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, RoleID, TicketStatus
+from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, RoleID, TicketStatus, TicketPriority
 from ..forms import TicketForm
 from ..utils import validate_file_upload
 from ..email_utils import send_ticket_notification
@@ -33,6 +33,7 @@ def tickets():
     status_filter = request.args.get('status_filter', '').strip()
     assigned_user_filter = request.args.get('assigned_user_filter', '')
     category_filter = request.args.get('category_filter', '')
+    priority_filter = request.args.get('priority_filter', '').strip()
 
     # Fetch the current user's role and site information
     current_user_role_id = current_user.role_id  
@@ -54,9 +55,15 @@ def tickets():
         except ValueError:
             pass
 
-    # Apply status filter
-    if status_filter:
+    # Apply status filter ('overdue' is a pseudo-status: open and past its due time)
+    if status_filter == 'overdue':
+        query = query.filter(Ticket.overdue_clause())
+    elif status_filter:
         query = query.filter(Ticket.tck_status == status_filter)
+
+    # Apply priority filter
+    if priority_filter in TicketPriority.LABELS:
+        query = query.filter(Ticket.priority == priority_filter)
     
     # Apply assigned user filter
     if assigned_user_filter:
@@ -76,21 +83,16 @@ def tickets():
     page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
     total = query.count()
 
-    # Sorting logic
+    # Sorting: open tickets first, completed last. Among open tickets:
+    # escalated first, then by priority (urgent, normal, low), then the one
+    # due soonest (so overdue tickets rise to the top of each priority).
+    is_open = Ticket.tck_status != TicketStatus.COMPLETED
     order_by_clause = [
-        case(
-            # Priority 1: Open and escalated (highest priority)
-            ((Ticket.tck_status == "1-pending") & (Ticket.escalated == 1), 1),
-            # Priority 2: In progress and escalated
-            ((Ticket.tck_status == "2-progress") & (Ticket.escalated == 1), 2),
-            # Priority 3: Open and not escalated
-            ((Ticket.tck_status == "1-pending") & (Ticket.escalated == 0), 3),
-            # Priority 4: In progress and not escalated
-            ((Ticket.tck_status == "2-progress") & (Ticket.escalated == 0), 4),
-            # Default case
-            else_=5
-        ),
-        Ticket.created_at.desc()  # For tickets with same priority, sort by most recent
+        case((is_open, 0), else_=1),
+        case((is_open & (Ticket.escalated == 1), 0), else_=1),
+        case(*[(Ticket.priority == value, rank) for value, rank in TicketPriority.RANK.items()], else_=99),
+        Ticket.due_at.asc(),
+        Ticket.created_at.desc(),
     ]
 
     # Apply ordering
@@ -102,7 +104,7 @@ def tickets():
     else:
         sites = Site.query.filter_by(id=current_user_site_id).order_by(Site.site_name).all()
 
-    status_choices = TicketStatus.CHOICES
+    status_choices = TicketStatus.CHOICES + [('overdue', 'Overdue')]
 
     # Users who can be assigned tickets (admin, specialist, technician), for the assigned-user filter in tickets.html
     assigned_users = User.query.filter(User.role_id.in_(RoleID.TICKET_STAFF)).order_by(User.first_name).all()
@@ -122,6 +124,7 @@ def tickets():
         current_path=current_path,
         current_page_name=current_page_name,
         statuses=status_choices,
+        priorities=TicketPriority.CHOICES,
         sites=sites,
         assigned_users=assigned_users,  # Pass filtered users
         categories=categories
@@ -156,13 +159,15 @@ def add_ticket():
         # Create new ticket
         ticket = Ticket(
             title_id=form.title_id.data,
-            tck_status="1-pending",  # Ensure it's always 'Pending'
+            tck_status=TicketStatus.PENDING,  # Ensure it's always 'Pending'
             assigned_to_id=assignee.id if assignee else None,
             escalated = 0,
+            priority=form.priority.data,  # validated against TicketPriority.CHOICES by the form
             user_id=current_user.id,
             site_id=site_id,  # Assign site_id directly from current_user
             created_at=datetime.now(timezone.utc)
         )
+        ticket.apply_sla()
         db.session.add(ticket)
         db.session.flush()
         
@@ -222,7 +227,7 @@ def add_ticket():
         flash('Ticket created successfully!', 'success')
         return redirect(url_for('routes.tickets'))
     
-    return render_template('add_ticket.html', form=form, titles=titles, 
+    return render_template('add_ticket.html', form=form, titles=titles, priorities=TicketPriority.CHOICES,
         current_path=current_path,
         current_page_name=current_page_name
         )
@@ -357,6 +362,14 @@ def edit_ticket(ticket_id):
                 changes_made = True
                 flash(f'Ticket {"escalated" if ticket.escalated else "de-escalated"} successfully!', 'success')
 
+            # Priority can only be changed by staff; changing it resets the due time
+            # (created_at + the new priority's SLA).
+            new_priority = request.form.get('priority')
+            if new_priority in TicketPriority.LABELS and new_priority != ticket.priority:
+                ticket.priority = new_priority
+                ticket.apply_sla()
+                changes_made = True
+
             
         # Handle file upload
         uploaded_file = request.files.get('attachment')
@@ -433,7 +446,7 @@ def edit_ticket(ticket_id):
             flash('No changes detected to update.', 'warning')
 
         return redirect(request.url)  # Stay on the same page after the changes
-    return render_template('edit_ticket.html', form=form, ticket=ticket,
+    return render_template('edit_ticket.html', form=form, ticket=ticket, priorities=TicketPriority.CHOICES,
         current_path=current_path,
         current_page_name=current_page_name
         )

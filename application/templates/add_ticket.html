@@ -29,6 +29,16 @@
                                 </select>
                             </div>
                             <br>
+                            <h3><label for="priority" class="mb-0">Priority</label></h3>
+                            <div class="input-group input-group-outline my-3">
+                                <select name="priority" id="priority" class="form-select" aria-describedby="priority-help">
+                                    {% for value, label in priorities %}
+                                        <option value="{{ value }}" {% if value == form.priority.default %}selected{% endif %}>{{ label }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <small id="priority-help" class="text-muted">Choose Urgent only if teaching or school operations are stopped right now.</small>
+                            <br><br>
                             <h3><span aria-hidden="true" class="text-danger ms-1">*</span> Description</h3>
                             <div class="input-group input-group-outline my-3">
                                 <textarea name="initial_comment" class="form-control" style="height: 150px;" required></textarea>

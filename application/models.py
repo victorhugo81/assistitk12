@@ -1,6 +1,6 @@
 from main import db  # Import db from main.py where it's initialized
 from flask_login import UserMixin
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 class RoleID:
@@ -27,9 +27,29 @@ class TicketStatus:
     CHOICES = list(LABELS.items())  # (value, label) pairs for forms and filters
 
 
+class TicketPriority:
+    """Values stored in Ticket.priority, with their default SLA (hours until due)."""
+    URGENT = 'urgent'
+    NORMAL = 'normal'
+    LOW = 'low'
+
+    LABELS = {URGENT: 'Urgent', NORMAL: 'Normal', LOW: 'Low'}
+    CHOICES = list(LABELS.items())         # (value, label), most urgent first
+    RANK = {URGENT: 1, NORMAL: 2, LOW: 3}  # sort order in the ticket list
+    # Used when Organization.sla_*_hours is not set. Calendar hours, not school hours.
+    DEFAULT_SLA_HOURS = {URGENT: 4, NORMAL: 72, LOW: 168}
+
+
 def _utcnow():
     """Return current UTC time as a naive datetime (compatible with legacy DateTime columns)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _naive_utc(dt):
+    """Naive UTC version of dt (DateTime columns come back naive; new objects may be aware)."""
+    if dt is not None and dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 class Organization(db.Model):
@@ -61,6 +81,22 @@ class Organization(db.Model):
     ftp_last_run_status  = db.Column(db.String(20), nullable=True)
     ftp_schedule_start_date = db.Column(db.Date, nullable=True)
     ftp_schedule_stop_date  = db.Column(db.Date, nullable=True)
+    # SLA: hours from ticket creation until it is due, per priority.
+    # NULL means TicketPriority.DEFAULT_SLA_HOURS.
+    sla_urgent_hours = db.Column(db.Integer, nullable=True)
+    sla_normal_hours = db.Column(db.Integer, nullable=True)
+    sla_low_hours    = db.Column(db.Integer, nullable=True)
+
+    def sla_hours(self, priority):
+        """Hours allowed for a ticket of this priority (configured, else the default)."""
+        configured = getattr(self, f'sla_{priority}_hours', None)
+        return configured or TicketPriority.DEFAULT_SLA_HOURS.get(priority, TicketPriority.DEFAULT_SLA_HOURS[TicketPriority.NORMAL])
+
+    @staticmethod
+    def current_sla_hours(priority):
+        """sla_hours() for the singleton Organization row, falling back to defaults."""
+        org = db.session.get(Organization, 1)
+        return org.sla_hours(priority) if org else TicketPriority.DEFAULT_SLA_HOURS[priority]
 
 
 class Notification(db.Model):
@@ -153,6 +189,11 @@ class Ticket(db.Model):
     site_id = db.Column(db.Integer, db.ForeignKey('site.id'), nullable=False)  # Related site
     assigned_to_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)  # User assigned to the ticket
     escalated = db.Column(db.Integer, nullable=True, default=0) 
+    priority = db.Column(db.String(10), nullable=False, default=TicketPriority.NORMAL,
+                         server_default=TicketPriority.NORMAL, index=True)
+    # When the ticket must be completed by: created_at + the priority's SLA hours.
+    # Stored (not computed) so overdue tickets can be filtered and counted in SQL.
+    due_at = db.Column(db.DateTime, nullable=True, index=True)
 
     # Relationships
     user = db.relationship('User', foreign_keys=[user_id], backref='created_tickets')
@@ -162,6 +203,31 @@ class Ticket(db.Model):
     site = db.relationship('Site', back_populates='tickets')
     attachments = db.relationship('Ticket_attachment', backref='ticket', lazy=True, cascade='all, delete-orphan')
     
+    def apply_sla(self):
+        """Set due_at from created_at and the current SLA for this ticket's priority.
+
+        Call when the ticket is created and whenever its priority changes.
+        Later changes to the SLA settings don't move existing due dates.
+        """
+        created = _naive_utc(self.created_at) or _utcnow()
+        self.due_at = created + timedelta(hours=Organization.current_sla_hours(self.priority or TicketPriority.NORMAL))
+
+    @property
+    def is_overdue(self):
+        return (self.tck_status != TicketStatus.COMPLETED and self.due_at is not None
+                and _naive_utc(self.due_at) < _utcnow())
+
+    @property
+    def priority_label(self):
+        return TicketPriority.LABELS.get(self.priority, (self.priority or '').title())
+
+    @classmethod
+    def overdue_clause(cls):
+        """SQL condition matching overdue tickets (same rule as is_overdue)."""
+        return db.and_(cls.tck_status != TicketStatus.COMPLETED,
+                       cls.due_at.isnot(None),
+                       cls.due_at < _utcnow())
+
     @classmethod
     def get_tickets_by_status(cls, status):
         return cls.query.filter_by(tck_status=status).all()

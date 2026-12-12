@@ -1,12 +1,12 @@
 """
-Organization settings and SMTP email configuration (admin only).
+Organization settings, ticket SLA hours, and SMTP email configuration (admin only).
 (Part of the original "Core Setup".)
 """
 from flask import render_template, redirect, url_for, request, flash, current_app, jsonify
 from flask_limiter.util import get_remote_address
 from flask_login import login_required, current_user
-from ..models import Organization
-from ..forms import OrganizationForm, EmailConfigForm
+from ..models import Organization, TicketPriority
+from ..forms import OrganizationForm, EmailConfigForm, SLAConfigForm
 from ..utils import encrypt_mail_password, decrypt_mail_password
 from main import db, mail, limiter
 from flask_mail import Message
@@ -46,6 +46,7 @@ def organization():
     # Initialize email config form (pre-populate from DB, but never show password)
     email_form = EmailConfigForm(obj=organization)
     email_form.mail_password.data = ''
+    sla_form = _sla_form_for(organization)
 
     if form.validate_on_submit():
         # Check for duplicate organization names (excluding the current one)
@@ -56,7 +57,8 @@ def organization():
 
         if existing_organization:
             flash('An organization with that name already exists.', 'danger')
-            return render_template('organization.html', form=form, email_form=email_form, organization=organization)
+            return render_template('organization.html', form=form, email_form=email_form, sla_form=sla_form,
+                                   organization=organization)
 
         # Update organization with form data
         organization.organization_name = form.organization_name.data
@@ -70,9 +72,46 @@ def organization():
     return render_template('organization.html',
                           form=form,
                           email_form=email_form,
+                          sla_form=sla_form,
                           organization=organization,
                           current_path=current_path,
                           current_page_name=current_page_name)
+
+
+def _sla_form_for(organization):
+    """SLA form showing the effective hours (configured, else the defaults)."""
+    form = SLAConfigForm(formdata=None)  # never read another form's POST data
+    for priority in TicketPriority.LABELS:
+        getattr(form, f'sla_{priority}_hours').data = organization.sla_hours(priority)
+    return form
+
+
+# ****************** SLA Configuration *******************************
+@routes_blueprint.route('/sla-config', methods=['POST'])
+@login_required
+def sla_config():
+    """Save the hours each ticket priority has before it counts as overdue.
+
+    Applies to tickets created (or re-prioritized) from now on; existing due
+    dates are not moved.
+    """
+    is_admin()
+    organization = Organization.query.get_or_404(1)
+    sla_form = SLAConfigForm()
+
+    if sla_form.validate_on_submit():
+        organization.sla_urgent_hours = sla_form.sla_urgent_hours.data
+        organization.sla_normal_hours = sla_form.sla_normal_hours.data
+        organization.sla_low_hours = sla_form.sla_low_hours.data
+        db.session.commit()
+        flash('SLA settings updated. New targets apply to tickets created or re-prioritized from now on.', 'success')
+    else:
+        for field, errors in sla_form.errors.items():
+            label = getattr(sla_form, field).label.text if hasattr(sla_form, field) else field
+            for error in errors:
+                flash(f'SLA {label}: {error}', 'danger')
+
+    return redirect(url_for('routes.organization') + '#sla-config')
 
 
 # ****************** Email Configuration *******************************

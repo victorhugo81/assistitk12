@@ -115,11 +115,11 @@ Put new routes in the matching module (or a new one imported in `__init__.py`) u
 | Model | Notes |
 |---|---|
 | `User` | Belongs to `Role` and `Site`. Email stored encrypted (`email_enc` + `email_hash`, see "Encrypted Fields"); password hashed with scrypt. `ticket_alerts_seen_at` tracks the notification bell's read state. |
-| `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `TicketStatus.PENDING` (`'1-pending'`), `IN_PROGRESS` (`'2-progress'`), `COMPLETED` (`'3-completed'`). |
+| `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `TicketStatus.PENDING` (`'1-pending'`), `IN_PROGRESS` (`'2-progress'`), `COMPLETED` (`'3-completed'`). `priority` is a `TicketPriority` value (`'urgent'`, `'normal'`, `'low'`); `due_at` is its SLA due time (see "Priority & SLA"). |
 | `Ticket_content` | Comments on a ticket. |
 | `Ticket_attachment` | File attachments (validated by extension + magic bytes, see `application/utils.py`). Stored in `UPLOAD_ATTACHMENT` (`instance/attachments/`, or `ATTACHMENT_DIR`), never under `static/`, with random names from `_new_attachment_filename()`. |
 | `Title` | Ticket categories (e.g. "Printer Issues"), admin-managed. |
-| `Organization` | Singleton (id=1 only) — org name, SMTP config (encrypted), and FTP schedule config (encrypted). |
+| `Organization` | Singleton (id=1 only) — org name, SMTP config (encrypted), FTP schedule config (encrypted), and SLA hours per priority (`sla_*_hours`, NULL = default). |
 | `Notification` | Admin-authored site-wide banner messages (only one `Active` at a time) — unrelated to the ticket-notification bell. |
 | `BulkUploadLog` | Audit trail for CSV/FTP user imports. |
 
@@ -142,6 +142,10 @@ Fixed role IDs, named in `RoleID` (`application/models.py`): `ADMIN`=1, `SPECIAL
 `can_access_ticket(ticket)` in `application/routes/common.py` is the single authorization check for ticket detail/comment/attachment routes (`edit_ticket`, `add_comment`, `download_attachment`, `delete_attachment`). Admin/Specialist can access any ticket; Technician is scoped to their own site (matching the `/tickets` list filter); everyone else only their own tickets. New ticket-detail-style routes must call this helper rather than re-deriving a role check.
 
 `edit_user`: non-admin "tech role" staff (Specialist/Technician) may only edit non-admin users at their own site — both the form's dynamic `role_id`/`site_id` choices and the submitted values are checked server-side. `delete_user` blocks deleting your own account or the last remaining Admin.
+
+### Priority & SLA
+
+Every ticket has a `priority` (`TicketPriority.URGENT`/`NORMAL`/`LOW`, default Normal) and a stored `due_at`. `Ticket.apply_sla()` sets `due_at = created_at + Organization.sla_hours(priority)` (calendar hours; defaults 4 / 72 / 168 in `TicketPriority.DEFAULT_SLA_HOURS`, admin-editable on the Organization page via `POST /sla-config`). Call `apply_sla()` when a ticket is created and whenever its priority changes; changing the SLA settings does **not** move existing due dates. A ticket is overdue when it isn't Completed and `due_at` has passed: use `ticket.is_overdue` in Python/templates and `Ticket.overdue_clause()` in queries, so both use the same rule. The requester picks the priority when filing; afterwards only `RoleID.TICKET_STAFF` can change it (same rule as Escalate). The ticket list supports `priority_filter` and `status_filter=overdue`, and sorts open tickets by escalated → priority → `due_at`. Badges come from the `includes/ticket_badges.html` macros.
 
 ### Ticket Notification Bell
 

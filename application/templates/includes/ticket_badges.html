@@ -1,0 +1,17 @@
+{# Priority / SLA badges shared by the ticket list and the ticket page.
+   Import with: {% from 'includes/ticket_badges.html' import priority_badge, overdue_badge %} #}
+
+{% macro priority_badge(ticket) -%}
+<span class="badge priority-badge priority-{{ ticket.priority }}">
+  {%- if ticket.priority == 'urgent' %}<i class="material-symbols-rounded" aria-hidden="true">priority_high</i>{% endif -%}
+  {{ ticket.priority_label }}
+</span>
+{%- endmacro %}
+
+{% macro overdue_badge(ticket) -%}
+{% if ticket.is_overdue -%}
+<span class="badge overdue-badge" title="Due {{ ticket.due_at | localtime }}">
+  <i class="material-symbols-rounded" aria-hidden="true">schedule</i>Overdue
+</span>
+{%- endif %}
+{%- endmacro %}

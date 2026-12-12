@@ -1050,6 +1050,23 @@ input.read-only { background: var(--color-surface-sunken) !important; color: var
 }
 .badge-sm { font-size: 0.625rem; padding: 0.3em 0.6em; }
 
+/* Ticket priority / SLA badges (includes/ticket_badges.html).
+   Tinted so they read as secondary to the solid status badge beside them;
+   only "overdue" is solid, because it needs action. */
+.priority-badge,
+.overdue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2em;
+  border: 1px solid transparent;
+}
+.priority-badge .material-symbols-rounded,
+.overdue-badge .material-symbols-rounded { font-size: 1.1em; line-height: 1; }
+.priority-urgent { color: var(--color-danger-dark);  background-color: var(--color-danger-tint);  border-color: rgba(185,28,28,0.25); }
+.priority-normal { color: var(--color-primary-dark); background-color: var(--color-primary-tint); border-color: rgba(18,112,127,0.20); }
+.priority-low    { color: var(--color-text-muted);   background-color: var(--color-bg);           border-color: var(--color-border); }
+.overdue-badge   { color: var(--color-text-on-dark); background-color: var(--color-danger);       margin-left: 0.25rem; }
+
 /* ==========================================================================
    ICONS
    ========================================================================== */

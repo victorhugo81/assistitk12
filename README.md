@@ -11,6 +11,7 @@ AssistITK12 is a web-based ticketing system designed to help school districts ma
 ## Features
 
 - **Issue Tracking**: Create, manage, and track support tickets with status updates and comments.
+- **Priority & SLA Tracking**: Tickets are Urgent, Normal or Low priority, each with a target resolution time (defaults 4 hours, 3 days, 7 days; adjustable by admins). Tickets past their target are flagged Overdue in the ticket list, on the ticket page, and on the dashboard.
 - **Ticket Notification Bell**: Admins, Specialists, and Technicians see a live count of new tickets in the top navbar, scoped to the sites they're allowed to see, with a dropdown of recent tickets that clears once opened.
 - **Ticket Assignment**: Assign tickets to technicians and escalate when needed.
 - **File Attachments**: Attach files to tickets for additional context.

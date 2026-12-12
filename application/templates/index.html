@@ -50,6 +50,17 @@
 
 
 
+    {% if overdue_count %}
+    <!-- Overdue tickets (open and past their SLA due time) -->
+    <div class="alert alert-danger d-flex align-items-center justify-content-between mb-4" role="status">
+      <span>
+        <i class="material-symbols-rounded align-middle me-1" aria-hidden="true">schedule</i>
+        <strong>{{ overdue_count }}</strong> {{ 'ticket is' if overdue_count == 1 else 'tickets are' }} overdue.
+      </span>
+      <a class="alert-link" href="{{ url_for('routes.tickets', status_filter='overdue', site_filter=selected_site_id or '') }}">View overdue tickets</a>
+    </div>
+    {% endif %}
+
     <div class="row">
       <div class="ms-3">
       </div>
