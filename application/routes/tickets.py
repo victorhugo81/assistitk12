@@ -3,7 +3,7 @@ Tickets: list, add, edit, delete, comments, and file attachments.
 
 Every route that reads or changes one ticket must call can_access_ticket().
 """
-from flask import render_template, redirect, url_for, request, flash, abort, current_app, send_from_directory, jsonify
+from flask import render_template, redirect, url_for, request, flash, abort, current_app, send_from_directory, jsonify, Response, stream_with_context
 from flask_limiter.util import get_remote_address
 from flask_login import login_required, current_user
 from flask_paginate import Pagination, get_page_args
@@ -12,9 +12,12 @@ from ..forms import TicketForm
 from ..utils import validate_file_upload, normalize_device_tag
 from ..email_utils import send_ticket_notification
 from main import db, limiter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import csv
+import io
 import os
-from sqlalchemy import case
+from sqlalchemy import case, func
+from sqlalchemy.orm import joinedload
 from .common import routes_blueprint, is_admin, can_access_ticket, _new_attachment_filename
 
 
@@ -60,6 +63,83 @@ def _record_changes(ticket, before, actor):
 
 
 # ****************** Tickets Management Page *******************************
+# Query-string filters shared by the ticket list and the CSV export.
+TICKET_FILTER_PARAMS = ('site_filter', 'status_filter', 'priority_filter', 'assigned_user_filter',
+                        'category_filter', 'device_filter', 'created_from', 'created_to')
+
+
+def _local_date_to_utc(value):
+    """'YYYY-MM-DD' (a server-local calendar date) -> naive UTC datetime at local midnight, or None."""
+    try:
+        day = datetime.strptime(value, '%Y-%m-%d')
+    except (TypeError, ValueError):
+        return None
+    return day.astimezone(timezone.utc).replace(tzinfo=None)  # naive -> interpreted as local time
+
+
+def _filtered_tickets(args):
+    """Tickets the current user may see, narrowed by the list's query-string filters.
+
+    Invalid filter values are ignored rather than rejected, as before.
+    """
+    query = _tickets_visible_to_current_user()
+
+    site_filter = args.get('site_filter', '')
+    if site_filter.isdigit():
+        query = query.filter(Site.id == int(site_filter))
+
+    # 'overdue' is a pseudo-status: open and past its due time
+    status_filter = args.get('status_filter', '').strip()
+    if status_filter == 'overdue':
+        query = query.filter(Ticket.overdue_clause())
+    elif status_filter:
+        query = query.filter(Ticket.tck_status == status_filter)
+
+    priority_filter = args.get('priority_filter', '').strip()
+    if priority_filter in TicketPriority.LABELS:
+        query = query.filter(Ticket.priority == priority_filter)
+
+    # Exact match on the normalized asset tag / serial
+    try:
+        device_filter = normalize_device_tag(args.get('device_filter', ''))
+    except ValueError:
+        device_filter = None
+    if device_filter:
+        query = query.filter(Ticket.device_tag == device_filter)
+
+    assigned_user_filter = args.get('assigned_user_filter', '')
+    if assigned_user_filter.isdigit():
+        query = query.filter(Ticket.assigned_to_id == int(assigned_user_filter))
+
+    category_filter = args.get('category_filter', '')
+    if category_filter.isdigit():
+        query = query.filter(Ticket.title_id == int(category_filter))
+
+    # Created between two local dates, both inclusive
+    created_from = _local_date_to_utc(args.get('created_from'))
+    if created_from:
+        query = query.filter(Ticket.created_at >= created_from)
+    created_to = _local_date_to_utc(args.get('created_to'))
+    if created_to:
+        query = query.filter(Ticket.created_at < created_to + timedelta(days=1))
+
+    return query
+
+
+def _ticket_list_order():
+    """Open tickets first, completed last. Among open tickets: escalated first,
+    then by priority (urgent, normal, low), then the one due soonest (so
+    overdue tickets rise to the top of each priority)."""
+    is_open = Ticket.tck_status != TicketStatus.COMPLETED
+    return [
+        case((is_open, 0), else_=1),
+        case((is_open & (Ticket.escalated == 1), 0), else_=1),
+        case(*[(Ticket.priority == value, rank) for value, rank in TicketPriority.RANK.items()], else_=99),
+        Ticket.due_at.asc(),
+        Ticket.created_at.desc(),
+    ]
+
+
 @routes_blueprint.route('/tickets', methods=['GET'])
 @login_required
 def tickets():
@@ -68,83 +148,18 @@ def tickets():
     current_path = request.path
     current_page_name = page_names.get(current_path, 'Unknown Page')
 
-    # Get query parameters
-    site_filter = request.args.get('site_filter', '')
-    status_filter = request.args.get('status_filter', '').strip()
-    assigned_user_filter = request.args.get('assigned_user_filter', '')
-    category_filter = request.args.get('category_filter', '')
-    priority_filter = request.args.get('priority_filter', '').strip()
-    try:
-        device_filter = normalize_device_tag(request.args.get('device_filter', ''))
-    except ValueError:
-        device_filter = None
-
-    # Fetch the current user's role and site information
-    current_user_role_id = current_user.role_id  
-    current_user_site_id = current_user.site_id  
-
-    # Start from the tickets this user may see (role/site scoping)
-    query = _tickets_visible_to_current_user()
-
-    # Apply site filter if provided
-    if site_filter:
-        try:
-            query = query.filter(Site.id == int(site_filter))
-        except ValueError:
-            pass
-
-    # Apply status filter ('overdue' is a pseudo-status: open and past its due time)
-    if status_filter == 'overdue':
-        query = query.filter(Ticket.overdue_clause())
-    elif status_filter:
-        query = query.filter(Ticket.tck_status == status_filter)
-
-    # Apply priority filter
-    if priority_filter in TicketPriority.LABELS:
-        query = query.filter(Ticket.priority == priority_filter)
-
-    # Apply device filter (exact match on the normalized asset tag / serial)
-    if device_filter:
-        query = query.filter(Ticket.device_tag == device_filter)
-    
-    # Apply assigned user filter
-    if assigned_user_filter:
-        try:
-            query = query.filter(Ticket.assigned_to_id == int(assigned_user_filter))
-        except ValueError:
-            pass
-
-    # Apply category (ticket title) filter
-    if category_filter:
-        try:
-            query = query.filter(Ticket.title_id == int(category_filter))
-        except ValueError:
-            pass
+    query = _filtered_tickets(request.args)
 
     # Pagination setup
     page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
     total = query.count()
-
-    # Sorting: open tickets first, completed last. Among open tickets:
-    # escalated first, then by priority (urgent, normal, low), then the one
-    # due soonest (so overdue tickets rise to the top of each priority).
-    is_open = Ticket.tck_status != TicketStatus.COMPLETED
-    order_by_clause = [
-        case((is_open, 0), else_=1),
-        case((is_open & (Ticket.escalated == 1), 0), else_=1),
-        case(*[(Ticket.priority == value, rank) for value, rank in TicketPriority.RANK.items()], else_=99),
-        Ticket.due_at.asc(),
-        Ticket.created_at.desc(),
-    ]
-
-    # Apply ordering
-    tickets = query.order_by(*order_by_clause).offset(offset).limit(per_page).all()
+    tickets = query.order_by(*_ticket_list_order()).offset(offset).limit(per_page).all()
 
     # Fetch sites for the dropdown
-    if current_user_role_id in RoleID.ALL_TICKETS:
+    if current_user.role_id in RoleID.ALL_TICKETS:
         sites = Site.query.order_by(Site.site_name).all()
     else:
-        sites = Site.query.filter_by(id=current_user_site_id).order_by(Site.site_name).all()
+        sites = Site.query.filter_by(id=current_user.site_id).order_by(Site.site_name).all()
 
     status_choices = TicketStatus.CHOICES + [('overdue', 'Overdue')]
 
@@ -156,6 +171,9 @@ def tickets():
 
     # Pagination setup - tickets.html
     pagination = Pagination(page=page, per_page=per_page, total=total, css_framework='bootstrap5')
+
+    # The export link carries exactly the filters applied to this list
+    active_filters = {k: request.args[k] for k in TICKET_FILTER_PARAMS if request.args.get(k)}
 
     return render_template(
         'tickets.html',
@@ -169,8 +187,105 @@ def tickets():
         priorities=TicketPriority.CHOICES,
         sites=sites,
         assigned_users=assigned_users,  # Pass filtered users
-        categories=categories
+        categories=categories,
+        active_filters=active_filters,
+        can_export=current_user.role_id in RoleID.TICKET_STAFF,
     )
+
+
+# ****************** Export Tickets (CSV) *******************************
+EXPORT_COLUMNS = ['Ticket #', 'Created', 'Category', 'Site', 'Requester', 'Assigned To', 'Status',
+                  'Priority', 'Escalated', 'Overdue', 'Due', 'Completed', 'Last Updated', 'Device']
+
+
+def _csv_safe(value):
+    """Neutralize spreadsheet formula injection: a cell starting with = + - @ (or a
+    tab / carriage return) would run as a formula in Excel or Google Sheets."""
+    if value is None:
+        return ''
+    text = str(value)
+    if text and text[0] in ('=', '+', '-', '@', '\t', '\r'):
+        return "'" + text
+    return text
+
+
+def _local_time(dt):
+    """Naive UTC datetime -> 'YYYY-MM-DD HH:MM' in server-local time (same as the UI)."""
+    if dt is None:
+        return ''
+    return dt.replace(tzinfo=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')
+
+
+@routes_blueprint.route('/tickets/export.csv', methods=['GET'])
+@limiter.limit("10 per minute", key_func=get_remote_address)
+@login_required
+def export_tickets():
+    """Download the ticket list as CSV, with the same filters and order as /tickets.
+
+    Staff only (Admin, Specialist, Technician), limited to the tickets each one
+    can see. Ticket descriptions and comments are left out: they can contain
+    student information that shouldn't travel in board or district reports.
+    """
+    if current_user.role_id not in RoleID.TICKET_STAFF:
+        abort(403)
+
+    # When each completed ticket was last marked Completed (from ticket history;
+    # blank for tickets completed before history tracking existed).
+    completed_at = (db.session.query(TicketHistory.ticket_id.label('ticket_id'),
+                                     func.max(TicketHistory.created_at).label('completed_at'))
+                    .filter(TicketHistory.event == TicketHistory.STATUS,
+                            TicketHistory.new_value == TicketStatus.LABELS[TicketStatus.COMPLETED])
+                    .group_by(TicketHistory.ticket_id)
+                    .subquery())
+
+    query = (_filtered_tickets(request.args)
+             .outerjoin(completed_at, completed_at.c.ticket_id == Ticket.id)
+             .add_columns(completed_at.c.completed_at)
+             .options(joinedload(Ticket.title), joinedload(Ticket.assigned_to),
+                      joinedload(Ticket.user).joinedload(User.site))
+             .order_by(*_ticket_list_order()))
+
+    current_app.logger.info(
+        f"Ticket CSV export by user {current_user.id} with filters "
+        f"{ {k: request.args[k] for k in TICKET_FILTER_PARAMS if request.args.get(k)} }")
+
+    def rows():
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+
+        def flush():
+            data = buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+            return data
+
+        # BOM so Excel opens the file as UTF-8 (accented names stay readable)
+        writer.writerow(EXPORT_COLUMNS)
+        yield '\ufeff' + flush()
+        for ticket, completed in query.yield_per(500):
+            completed = completed if ticket.tck_status == TicketStatus.COMPLETED else None
+            writer.writerow([_csv_safe(v) for v in (
+                ticket.id,
+                _local_time(ticket.created_at),
+                ticket.title.title_name if ticket.title else '',
+                ticket.user.site.site_name if ticket.user and ticket.user.site else '',
+                ticket.user.get_full_name() if ticket.user else '',
+                ticket.assigned_to.get_full_name() if ticket.assigned_to else '',
+                TicketStatus.LABELS.get(ticket.tck_status, ticket.tck_status),
+                ticket.priority_label,
+                'Yes' if ticket.escalated else 'No',
+                'Yes' if ticket.is_overdue else 'No',
+                _local_time(ticket.due_at),
+                _local_time(completed),
+                _local_time(ticket.updated_at),
+                ticket.device_tag or '',
+            )])
+            yield flush()
+
+    filename = f"tickets-{datetime.now().strftime('%Y-%m-%d')}.csv"
+    return Response(stream_with_context(rows()), mimetype='text/csv',
+                    headers={'Content-Disposition': f'attachment; filename="{filename}"',
+                             'Cache-Control': 'no-store'})
 
 
 

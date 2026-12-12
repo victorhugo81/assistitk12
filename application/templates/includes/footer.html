@@ -184,15 +184,26 @@ Scrollbar.init(document.querySelector('#sidenav-scrollbar'), options);
 }());
 </script>
 
+<!-- Auto-submit filter fields. Inline event-handler attributes are blocked by
+     the Content-Security-Policy (only nonce'd <script> blocks may run), so
+     fields opt in with a data-autosubmit attribute instead. -->
+<script nonce="{{ g.csp_nonce }}">
+document.querySelectorAll('[data-autosubmit]').forEach(function (field) {
+  field.addEventListener('change', function () {
+    if (field.form) field.form.submit();
+  });
+});
+</script>
+
 <!-- Unsaved changes warning -->
 <script nonce="{{ g.csp_nonce }}">
 (function () {
   var _dirty = false;
 
   // A form is trackable if it has at least one visible field AND no
-  // auto-submitting onchange fields (filter dropdowns, per-page selects).
+  // auto-submitting fields (filter dropdowns, per-page selects).
   function isTrackable(form) {
-    if (form.querySelector('[onchange]')) return false;
+    if (form.querySelector('[data-autosubmit], [onchange]')) return false;
     return form.querySelector('input:not([type="hidden"]), textarea, select') !== null;
   }
 

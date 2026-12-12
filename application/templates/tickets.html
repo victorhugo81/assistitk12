@@ -16,136 +16,93 @@
     <!-- pause main content card -->
 
 
-    <!-- search box card -->
+    <!-- search box card: one GET form; each field submits it on change -->
     <div class="search-content-box">
-      <div class="row justify-content-between mb-4">
+      <form method="get" action="{{ url_for('routes.tickets') }}" id="ticket-filters" role="search" aria-label="Filter tickets">
+        <input type="hidden" name="per_page" value="{{ per_page }}">
+        <div class="row justify-content-between mb-4">
           <div class="col">
             <label for="site_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Site</label>
-            <form method="get" class="d-flex">
-              <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
-              <input type="hidden" name="role_filter" value="{{ request.args.get('role_filter', '') }}">
-              <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
-              <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
-              <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
-              <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
-              <input type="hidden" name="device_filter" value="{{ request.args.get('device_filter', '') }}">
-              <select name="site_filter" class="form-select-box form-select" onchange="this.form.submit()">
-                  <option value="">All Sites</option>
-                  {% for site in sites %}
-                  <option value="{{ site.id }}" {% if request.args.get('site_filter', '')|int == site.id %}selected{% endif %}>
-                      {{ site.site_name }}
-                  </option>
-                  {% endfor %}
-              </select>
-          </form>
+            <select name="site_filter" id="site_filter" class="form-select-box form-select" data-autosubmit>
+              <option value="">All Sites</option>
+              {% for site in sites %}
+              <option value="{{ site.id }}" {% if request.args.get('site_filter', '')|int == site.id %}selected{% endif %}>{{ site.site_name }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="col">
             <label for="status_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Status</label>
-            <form method="get" class="d-flex">
-              <!-- Retain other filter values in hidden inputs -->
-              <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
-              <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
-              <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
-              <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
-              <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
-              <input type="hidden" name="device_filter" value="{{ request.args.get('device_filter', '') }}">
-              <select name="status_filter" class="form-select-box form-select" onchange="this.form.submit()">
-                <option value="">All Statuses</option>
-                {% for raw, display in statuses %}
-                    <option value="{{ raw }}" {% if request.args.get('status_filter', '') == raw %}selected{% endif %}>
-                        {{ display }}
-                    </option>
-                {% endfor %}
+            <select name="status_filter" id="status_filter" class="form-select-box form-select" data-autosubmit>
+              <option value="">All Statuses</option>
+              {% for raw, display in statuses %}
+              <option value="{{ raw }}" {% if request.args.get('status_filter', '') == raw %}selected{% endif %}>{{ display }}</option>
+              {% endfor %}
             </select>
-
-          </form>
           </div>
           <div class="col">
             <label for="priority_filter" class="filter-labels text-sm mb-0 text-capitalize">Filter By Priority</label>
-            <form method="get" class="d-flex">
-              <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
-              <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
-              <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
-              <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
-              <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
-              <input type="hidden" name="device_filter" value="{{ request.args.get('device_filter', '') }}">
-              <select name="priority_filter" id="priority_filter" class="form-select-box form-select" onchange="this.form.submit()">
-                <option value="">All Priorities</option>
-                {% for raw, display in priorities %}
-                    <option value="{{ raw }}" {% if request.args.get('priority_filter', '') == raw %}selected{% endif %}>
-                        {{ display }}
-                    </option>
-                {% endfor %}
-              </select>
-            </form>
+            <select name="priority_filter" id="priority_filter" class="form-select-box form-select" data-autosubmit>
+              <option value="">All Priorities</option>
+              {% for raw, display in priorities %}
+              <option value="{{ raw }}" {% if request.args.get('priority_filter', '') == raw %}selected{% endif %}>{{ display }}</option>
+              {% endfor %}
+            </select>
           </div>
-      </div>
+        </div>
 
-      <div class="row justify-content-between mb-4">
-      <div class="col">
-        <label for="assigned_user_filter" class="filter-labels text-sm text-capitalize">Filter By Assigned User</label>
-        <form method="get" class="d-flex mb-4">
-            <!-- Retain other filter values -->
-            <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
-            <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
-            <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
-            <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
-
-            <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
-
-            <input type="hidden" name="device_filter" value="{{ request.args.get('device_filter', '') }}">
-
-            <select name="assigned_user_filter" class="form-select-box form-select" onchange="this.form.submit()">
-                <option value="">All Users</option>
-                {% for user in assigned_users %}
-                    <option value="{{ user.id }}" {% if request.args.get('assigned_user_filter', '')|int == user.id %}selected{% endif %}>
-                        {{ user.get_full_name() }}
-                    </option>
-                {% endfor %}
+        <div class="row justify-content-between mb-4">
+          <div class="col">
+            <label for="assigned_user_filter" class="filter-labels text-sm text-capitalize">Filter By Assigned User</label>
+            <select name="assigned_user_filter" id="assigned_user_filter" class="form-select-box form-select" data-autosubmit>
+              <option value="">All Users</option>
+              {% for user in assigned_users %}
+              <option value="{{ user.id }}" {% if request.args.get('assigned_user_filter', '')|int == user.id %}selected{% endif %}>{{ user.get_full_name() }}</option>
+              {% endfor %}
             </select>
-        </form>
-    </div>
-
-      <div class="col">
-        <label for="category_filter" class="filter-labels text-sm text-capitalize">Filter By Category</label>
-        <form method="get" class="d-flex mb-4">
-            <!-- Retain other filter values -->
-            <input type="hidden" name="search" value="{{ request.args.get('search', '') }}">
-            <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
-            <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
-            <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
-
-            <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
-
-            <input type="hidden" name="device_filter" value="{{ request.args.get('device_filter', '') }}">
-
-            <select name="category_filter" class="form-select-box form-select" onchange="this.form.submit()">
-                <option value="">All Categories</option>
-                {% for category in categories %}
-                    <option value="{{ category.id }}" {% if request.args.get('category_filter', '')|int == category.id %}selected{% endif %}>
-                        {{ category.title_name }}
-                    </option>
-                {% endfor %}
+          </div>
+          <div class="col">
+            <label for="category_filter" class="filter-labels text-sm text-capitalize">Filter By Category</label>
+            <select name="category_filter" id="category_filter" class="form-select-box form-select" data-autosubmit>
+              <option value="">All Categories</option>
+              {% for category in categories %}
+              <option value="{{ category.id }}" {% if request.args.get('category_filter', '')|int == category.id %}selected{% endif %}>{{ category.title_name }}</option>
+              {% endfor %}
             </select>
-        </form>
-      </div>
-
-      <div class="col">
-        <label for="device_filter" class="filter-labels text-sm text-capitalize">Filter By Device</label>
-        <form method="get" class="d-flex mb-4" role="search">
-            <input type="hidden" name="site_filter" value="{{ request.args.get('site_filter', '') }}">
-            <input type="hidden" name="status_filter" value="{{ request.args.get('status_filter', '') }}">
-            <input type="hidden" name="priority_filter" value="{{ request.args.get('priority_filter', '') }}">
-            <input type="hidden" name="assigned_user_filter" value="{{ request.args.get('assigned_user_filter', '') }}">
-            <input type="hidden" name="category_filter" value="{{ request.args.get('category_filter', '') }}">
+          </div>
+          <div class="col">
+            <label for="device_filter" class="filter-labels text-sm text-capitalize">Filter By Device</label>
             <input type="search" name="device_filter" id="device_filter" class="form-control form-select-box"
                    placeholder="Asset tag or serial" maxlength="64" autocomplete="off"
                    value="{{ request.args.get('device_filter', '') }}">
-        </form>
-      </div>
-    </div>
+          </div>
+        </div>
 
-  </div>
+        <div class="row justify-content-between align-items-end mb-4">
+          <div class="col">
+            <label for="created_from" class="filter-labels text-sm text-capitalize">Created From</label>
+            <input type="date" name="created_from" id="created_from" class="form-control form-select-box" data-autosubmit
+                   value="{{ request.args.get('created_from', '') }}">
+          </div>
+          <div class="col">
+            <label for="created_to" class="filter-labels text-sm text-capitalize">Created To</label>
+            <input type="date" name="created_to" id="created_to" class="form-control form-select-box" data-autosubmit
+                   value="{{ request.args.get('created_to', '') }}">
+          </div>
+          <div class="col d-flex gap-2 justify-content-end">
+            {% if active_filters %}
+            <a class="btn reset-button-box shadow-dark mb-0" href="{{ url_for('routes.tickets', per_page=per_page) }}">Clear Filters</a>
+            {% endif %}
+            {% if can_export %}
+            <a class="btn bg-gradient-main shadow-dark mb-0" href="{{ url_for('routes.export_tickets', **active_filters) }}"
+               title="Download the tickets matching these filters ({{ total }}) as a CSV file">
+              <i class="material-symbols-rounded align-middle text-md" aria-hidden="true">download</i> Export CSV
+            </a>
+            {% endif %}
+          </div>
+        </div>
+        <noscript><button type="submit" class="btn bg-gradient-main">Apply Filters</button></noscript>
+      </form>
+    </div>
 <!-- end search box card -->
 
 
@@ -156,8 +113,9 @@
             <div class="row justify-content-between">
               <div class="col-4">
                 <form method="get" class="d-flex">
+                  {% for name, value in active_filters.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
                   <label for="per_page">Items per page: </label>
-                  <select name="per_page" id="per_page" class="per-page-drop"  onchange="this.form.submit()">
+                  <select name="per_page" id="per_page" class="per-page-drop" data-autosubmit>
                     <option value="10" {% if per_page == 10 %}selected{% endif %}>10</option>
                     <option value="25" {% if per_page == 25 %}selected{% endif %}>25</option>
                     <option value="50" {% if per_page == 50 %}selected{% endif %}>50</option>
