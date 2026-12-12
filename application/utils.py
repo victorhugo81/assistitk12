@@ -192,3 +192,26 @@ def validate_file_upload(file, allowed_extensions=None, max_size_mb=12):
         return False, "File extension does not match file content"
 
     return True, None
+
+
+DEVICE_TAG_MAX_LENGTH = 64
+_DEVICE_TAG_RE = re.compile(r'^[A-Z0-9][A-Z0-9\-_./]*$')
+
+
+def normalize_device_tag(raw: Optional[str]) -> Optional[str]:
+    """Clean up a device asset tag / serial number for storage and matching.
+
+    Trims spaces and uppercases, so ' 5cd1234xyz' and '5CD1234XYZ' match.
+    Returns None for an empty value. Raises ValueError if the value is too
+    long or uses characters other than letters, digits and - _ . /
+    """
+    if raw is None:
+        return None
+    tag = raw.strip().upper()
+    if not tag:
+        return None
+    if len(tag) > DEVICE_TAG_MAX_LENGTH:
+        raise ValueError(f'Device ID must be {DEVICE_TAG_MAX_LENGTH} characters or fewer.')
+    if not _DEVICE_TAG_RE.match(tag):
+        raise ValueError('Device ID can only contain letters, numbers, and - _ . /')
+    return tag

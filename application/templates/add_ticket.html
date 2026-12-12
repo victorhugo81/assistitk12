@@ -39,6 +39,15 @@
                             </div>
                             <small id="priority-help" class="text-muted">Choose Urgent only if teaching or school operations are stopped right now.</small>
                             <br><br>
+                            <h3><label for="device_tag" class="mb-0">Device <span class="text-sm text-muted font-weight-normal">(optional)</span></label></h3>
+                            <div class="input-group input-group-outline my-3">
+                                <input type="text" name="device_tag" id="device_tag" class="form-control{% if form.device_tag.errors %} is-invalid{% endif %}"
+                                       value="{{ form.device_tag.data or '' }}" maxlength="64" autocomplete="off"
+                                       aria-describedby="device-help{% if form.device_tag.errors %} device-error{% endif %}">
+                            </div>
+                            {% for error in form.device_tag.errors %}<div id="device-error" class="text-danger text-sm">{{ error }}</div>{% endfor %}
+                            <small id="device-help" class="text-muted">Asset tag or serial number of the Chromebook, laptop or other device, if this is about one.</small>
+                            <br><br>
                             <h3><span aria-hidden="true" class="text-danger ms-1">*</span> Description</h3>
                             <div class="input-group input-group-outline my-3">
                                 <textarea name="initial_comment" class="form-control" style="height: 150px;" required></textarea>

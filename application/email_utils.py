@@ -79,6 +79,7 @@ def send_ticket_notification(event, ticket, **kwargs):
         creator = ticket.user
         assignee = ticket.assigned_to
         ticket_label = f"Ticket #{ticket.id} – {ticket.title.title_name}"
+        device_line = f"Device: {ticket.device_tag}\n" if ticket.device_tag else ''
 
         if event == 'created':
             if assignee and assignee.email:
@@ -92,6 +93,7 @@ def send_ticket_notification(event, ticket, **kwargs):
                     f"Ticket: {ticket_label}\n"
                     f"Status: {STATUS_LABELS.get(ticket.tck_status, ticket.tck_status)}\n"
                     f"Priority: {ticket.priority_label}\n"
+                    f"{device_line}"
                     f"Submitted by: {creator.get_full_name()}\n"
                     f"{comment_section}\n"
                     f"Please log in to the system to view and respond to this ticket.\n\n"
@@ -124,6 +126,7 @@ def send_ticket_notification(event, ticket, **kwargs):
                     f"Ticket: {ticket_label}\n"
                     f"Status: {STATUS_LABELS.get(ticket.tck_status, ticket.tck_status)}\n"
                     f"Priority: {ticket.priority_label}\n"
+                    f"{device_line}"
                     f"Submitted by: {creator.get_full_name()}\n\n"
                     f"Please log in to view and respond.\n\n"
                     f"— AssistITK12 System"

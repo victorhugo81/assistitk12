@@ -194,6 +194,9 @@ class Ticket(db.Model):
     # When the ticket must be completed by: created_at + the priority's SLA hours.
     # Stored (not computed) so overdue tickets can be filtered and counted in SQL.
     due_at = db.Column(db.DateTime, nullable=True, index=True)
+    # Asset tag or serial number of the device the ticket is about (optional),
+    # stored normalized by utils.normalize_device_tag() so equal tags match.
+    device_tag = db.Column(db.String(64), nullable=True, index=True)
 
     # Relationships
     user = db.relationship('User', foreign_keys=[user_id], backref='created_tickets')
@@ -274,9 +277,10 @@ class TicketHistory(db.Model):
     PRIORITY = 'priority'
     ESCALATION = 'escalation'
     CATEGORY = 'category'
+    DEVICE = 'device'
     DELETED = 'deleted'
     EVENT_LABELS = {CREATED: 'Created', STATUS: 'Status', ASSIGNEE: 'Assignee', PRIORITY: 'Priority',
-                    ESCALATION: 'Escalation', CATEGORY: 'Category', DELETED: 'Deleted'}
+                    ESCALATION: 'Escalation', CATEGORY: 'Category', DEVICE: 'Device', DELETED: 'Deleted'}
     SYSTEM_ACTOR = 'System'
 
     id = db.Column(db.Integer, primary_key=True)

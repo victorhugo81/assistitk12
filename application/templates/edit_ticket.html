@@ -179,6 +179,22 @@
                                                             {{ ticket.user.rm_num }}
                                                         </p>
                                                         {% else %} N/A {% endif %}
+                                                        <div class="mt-3">
+                                                            <label for="device_tag" class="form-label mb-1"><strong>Device (asset tag or serial):</strong></label>
+                                                            <div class="input-group input-group-outline device-tag-input">
+                                                                <input type="text" name="device_tag" id="device_tag"
+                                                                    class="form-control{% if form.device_tag.errors %} is-invalid{% endif %}"
+                                                                    value="{{ form.device_tag.data or '' }}" maxlength="64" autocomplete="off"
+                                                                    {% if form.device_tag.errors %}aria-describedby="device-error"{% endif %}>
+                                                            </div>
+                                                            {% for error in form.device_tag.errors %}<div id="device-error" class="text-danger text-sm">{{ error }}</div>{% endfor %}
+                                                            {% if ticket.device_tag and other_device_tickets %}
+                                                            <a class="text-sm d-inline-block mt-1" href="{{ url_for('routes.tickets', device_filter=ticket.device_tag) }}">
+                                                                <i class="material-symbols-rounded align-middle text-md" aria-hidden="true">devices</i>
+                                                                {{ other_device_tickets }} other ticket{{ 's' if other_device_tickets != 1 }} for this device
+                                                            </a>
+                                                            {% endif %}
+                                                        </div>
                                                     </div>
                                                 </div>
                                             </div>

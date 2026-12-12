@@ -1,9 +1,10 @@
 from flask_wtf import FlaskForm
 from wtforms import StringField, PasswordField, SubmitField, SelectField, TextAreaField, FieldList, FormField, BooleanField, RadioField, DateTimeField, IntegerField
-from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional
+from wtforms.validators import DataRequired, Email, Length, NumberRange, Optional, ValidationError
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from datetime import datetime
 from .models import TicketStatus, TicketPriority
+from .utils import normalize_device_tag
 
 class LoginForm(FlaskForm):
     email = StringField('Email:', validators=[DataRequired(), Email()])
@@ -77,6 +78,13 @@ class TicketContentForm(FlaskForm):
     content = TextAreaField('Content', validators=[DataRequired()])
 
 
+def _valid_device_tag(form, field):
+    try:
+        normalize_device_tag(field.data)
+    except ValueError as e:
+        raise ValidationError(str(e))
+
+
 class TicketForm(FlaskForm):
     # coerce=int so the value compares equal to Ticket.title_id (an int column).
     title_id = SelectField('Ticket Title', choices=[], coerce=int, validators=[DataRequired()])
@@ -86,6 +94,7 @@ class TicketForm(FlaskForm):
     attachment = FileField('Attach Image')
     escalate = BooleanField('Escalate Ticket')
     priority = SelectField('Priority', choices=TicketPriority.CHOICES, default=TicketPriority.NORMAL, validators=[DataRequired()])
+    device_tag = StringField('Device (asset tag or serial number)', validators=[Optional(), _valid_device_tag])
     submit = SubmitField('Submit')
 
 

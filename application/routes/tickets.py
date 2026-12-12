@@ -9,7 +9,7 @@ from flask_login import login_required, current_user
 from flask_paginate import Pagination, get_page_args
 from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, TicketHistory, RoleID, TicketStatus, TicketPriority
 from ..forms import TicketForm
-from ..utils import validate_file_upload
+from ..utils import validate_file_upload, normalize_device_tag
 from ..email_utils import send_ticket_notification
 from main import db, limiter
 from datetime import datetime, timezone
@@ -19,6 +19,20 @@ from .common import routes_blueprint, is_admin, can_access_ticket, _new_attachme
 
 
 # *********************************************************************
+def _tickets_visible_to_current_user():
+    """Ticket query limited to what the current user may see in the ticket list.
+
+    Admin/Specialist: every ticket. Technician: tickets filed at their site.
+    Everyone else: only their own tickets.
+    """
+    query = Ticket.query.join(User, Ticket.user_id == User.id).join(Site, Site.id == User.site_id)
+    if current_user.role_id == RoleID.TECHNICIAN:
+        query = query.filter(Site.id == current_user.site_id)
+    elif current_user.role_id not in RoleID.TICKET_STAFF:
+        query = query.filter(Site.id == current_user.site_id, Ticket.user_id == current_user.id)
+    return query
+
+
 def _tracked_fields(ticket):
     """{event: (raw value, readable label)} for the fields TicketHistory tracks.
 
@@ -32,6 +46,7 @@ def _tracked_fields(ticket):
         TicketHistory.PRIORITY: (ticket.priority, TicketPriority.LABELS.get(ticket.priority, ticket.priority)),
         TicketHistory.ESCALATION: (bool(ticket.escalated), 'Escalated' if ticket.escalated else 'Not escalated'),
         TicketHistory.CATEGORY: (ticket.title_id, title.title_name if title else '(none)'),
+        TicketHistory.DEVICE: (ticket.device_tag, ticket.device_tag or '(none)'),
     }
 
 
@@ -59,19 +74,17 @@ def tickets():
     assigned_user_filter = request.args.get('assigned_user_filter', '')
     category_filter = request.args.get('category_filter', '')
     priority_filter = request.args.get('priority_filter', '').strip()
+    try:
+        device_filter = normalize_device_tag(request.args.get('device_filter', ''))
+    except ValueError:
+        device_filter = None
 
     # Fetch the current user's role and site information
     current_user_role_id = current_user.role_id  
     current_user_site_id = current_user.site_id  
 
-    # Start the query with explicit joins
-    query = Ticket.query.join(User, Ticket.user_id == User.id).join(Site, Site.id == User.site_id)
-
-    # Apply role-specific filtering
-    if current_user_role_id == RoleID.TECHNICIAN:
-        query = query.filter(Site.id == current_user_site_id)
-    elif current_user_role_id not in RoleID.TICKET_STAFF:
-        query = query.filter(Site.id == current_user_site_id, Ticket.user_id == current_user.id)
+    # Start from the tickets this user may see (role/site scoping)
+    query = _tickets_visible_to_current_user()
 
     # Apply site filter if provided
     if site_filter:
@@ -89,6 +102,10 @@ def tickets():
     # Apply priority filter
     if priority_filter in TicketPriority.LABELS:
         query = query.filter(Ticket.priority == priority_filter)
+
+    # Apply device filter (exact match on the normalized asset tag / serial)
+    if device_filter:
+        query = query.filter(Ticket.device_tag == device_filter)
     
     # Apply assigned user filter
     if assigned_user_filter:
@@ -188,6 +205,7 @@ def add_ticket():
             assigned_to_id=assignee.id if assignee else None,
             escalated = 0,
             priority=form.priority.data,  # validated against TicketPriority.CHOICES by the form
+            device_tag=normalize_device_tag(form.device_tag.data),  # validated by the form
             user_id=current_user.id,
             site_id=site_id,  # Assign site_id directly from current_user
             created_at=datetime.now(timezone.utc)
@@ -379,6 +397,11 @@ def edit_ticket(ticket_id):
         if ticket.assigned_to_id != form.assigned_to_id.data:
             ticket.assigned_to_id = form.assigned_to_id.data
             changes_made = True
+        if 'device_tag' in request.form:
+            new_device_tag = normalize_device_tag(form.device_tag.data)  # validated by the form
+            if new_device_tag != ticket.device_tag:
+                ticket.device_tag = new_device_tag
+                changes_made = True
 
         # Only Admin, Specialist, and Technician can escalate/de-escalate
         if current_user.role_id in RoleID.TICKET_STAFF:
@@ -477,7 +500,15 @@ def edit_ticket(ticket_id):
             flash('No changes detected to update.', 'warning')
 
         return redirect(request.url)  # Stay on the same page after the changes
+    # Other tickets for the same device that this user can see (repair history)
+    other_device_tickets = 0
+    if ticket.device_tag:
+        other_device_tickets = (_tickets_visible_to_current_user()
+                                .filter(Ticket.device_tag == ticket.device_tag, Ticket.id != ticket.id)
+                                .count())
+
     return render_template('edit_ticket.html', form=form, ticket=ticket, priorities=TicketPriority.CHOICES,
+        other_device_tickets=other_device_tickets,
         current_path=current_path,
         current_page_name=current_page_name
         )

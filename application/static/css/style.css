@@ -1067,6 +1067,17 @@ input.read-only { background: var(--color-surface-sunken) !important; color: var
 .priority-low    { color: var(--color-text-muted);   background-color: var(--color-bg);           border-color: var(--color-border); }
 .overdue-badge   { color: var(--color-text-on-dark); background-color: var(--color-danger);       margin-left: 0.25rem; }
 
+/* Device asset tag / serial shown under a ticket's title in the list */
+.device-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--color-text-muted);
+}
+.device-tag .material-symbols-rounded { font-size: 1.1em; line-height: 1; }
+.device-tag-input { max-width: 22rem; }
+
 /* ==========================================================================
    ICONS
    ========================================================================== */
