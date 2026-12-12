@@ -1,6 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
+
 from flask import current_app
 from flask_mail import Message
 from main import mail, db
+
+# Notification emails are sent from a small background pool so a slow or
+# unreachable SMTP server can't hold up the request that triggered them.
+# Two threads keep bursts moving without opening many SMTP connections.
+# Pending emails still go out on a graceful shutdown (the executor's threads
+# are joined at interpreter exit).
+_mail_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='mail')
 
 STATUS_LABELS = {
     '1-pending': 'Pending',
@@ -16,6 +25,40 @@ def _is_mail_configured():
     return bool(org and org.mail_server and org.mail_username)
 
 
+def _send_in_background(emails, description):
+    """Send emails from the mail pool, over one SMTP connection.
+
+    `emails` is a list of dicts with plain `subject`, `recipients` and `body`:
+    the request gathers that data (it needs the DB), and everything else,
+    including building the Message (which looks up the host name for its
+    Message-ID, slow on some networks), happens in the background.
+    Failures are logged, never raised: the request has already returned.
+    Returns the Future, or None when there is nothing to send.
+    """
+    if not emails:
+        return None
+    app = current_app._get_current_object()
+
+    def _job():
+        with app.app_context():
+            try:
+                with mail.connect() as conn:
+                    for email in emails:
+                        msg = Message(subject=email['subject'], recipients=email['recipients'], body=email['body'])
+                        try:
+                            conn.send(msg)
+                            app.logger.info(f"{description} sent to {msg.recipients}")
+                        except Exception as e:
+                            app.logger.error(
+                                f"Failed to send {description} to {msg.recipients}: {type(e).__name__}: {e}",
+                                exc_info=True,
+                            )
+            except Exception as e:  # couldn't connect / log in to SMTP
+                app.logger.error(f"Failed to send {description}: {type(e).__name__}: {e}", exc_info=True)
+
+    return _mail_executor.submit(_job)
+
+
 def send_ticket_notification(event, ticket, **kwargs):
     """
     Send email notifications for ticket events.
@@ -26,9 +69,11 @@ def send_ticket_notification(event, ticket, **kwargs):
         'assigned'  - ticket reassigned (kwargs: new_assignee) → notifies new assignee
         'escalated' - escalation toggled (kwargs: escalated bool) → notifies creator + assignee
         'comment'   - new comment added (kwargs: commenter) → notifies the other party
+
+    Emails are sent in the background; returns the Future (or None).
     """
     if not _is_mail_configured():
-        return
+        return None
     try:
         recipients = []
         subject = ''
@@ -118,8 +163,8 @@ def send_ticket_notification(event, ticket, **kwargs):
                     and (not commenter or commenter.id != assignee.id):
                 notify[assignee.email] = assignee.first_name
 
-            for email, first_name in notify.items():
-                msg = Message(
+            emails = [
+                dict(
                     subject=subject,
                     recipients=[email],
                     body=(
@@ -131,21 +176,25 @@ def send_ticket_notification(event, ticket, **kwargs):
                         f"— AssistITK12 System"
                     )
                 )
-                mail.send(msg)
-                current_app.logger.info(f"Comment notification sent to {email}")
-            return  # individual emails already sent above
+                for email, first_name in notify.items()
+            ]
+            return _send_in_background(emails, "Comment notification")
 
         if recipients and subject and body:
-            msg = Message(subject=subject, recipients=recipients, body=body)
-            mail.send(msg)
-            current_app.logger.info(f"Ticket notification '{event}' sent to {recipients}")
+            email = dict(subject=subject, recipients=recipients, body=body)
+            return _send_in_background([email], f"Ticket notification '{event}'")
 
     except Exception as e:
-        current_app.logger.error(f"Failed to send ticket notification (event={event}): {type(e).__name__}: {e}", exc_info=True)
+        current_app.logger.error(f"Failed to prepare ticket notification (event={event}): {type(e).__name__}: {e}", exc_info=True)
+    return None
 
 
 def send_temp_password_email(user, temp_password):
-    """Send a temporary password to a user and instruct them to change it on first login."""
+    """Send a temporary password to a user and instruct them to change it on first login.
+
+    Deliberately synchronous: the caller only saves the new password if this
+    succeeds, so a failed send must raise here instead of in the background.
+    """
     if not _is_mail_configured():
         current_app.logger.info("Temp password email skipped — no SMTP configuration saved.")
         return
@@ -169,11 +218,14 @@ def send_temp_password_email(user, temp_password):
 
 
 def send_password_updated_email(user):
-    """Notify a user that their password was manually updated by an administrator."""
+    """Notify a user that their password was manually updated by an administrator.
+
+    Sent in the background; returns the Future (or None).
+    """
     if not _is_mail_configured():
-        return
+        return None
     try:
-        msg = Message(
+        email = dict(
             subject="Your Password Has Been Updated — AssistITK12",
             recipients=[user.email],
             body=(
@@ -183,7 +235,7 @@ def send_password_updated_email(user):
                 f"— AssistITK12 System"
             )
         )
-        mail.send(msg)
-        current_app.logger.info(f"Password updated notification sent to {user.email}")
+        return _send_in_background([email], "Password updated notification")
     except Exception as e:
-        current_app.logger.error(f"Failed to send password updated email to {user.email}: {type(e).__name__}: {e}", exc_info=True)
+        current_app.logger.error(f"Failed to prepare password updated email to {user.email}: {type(e).__name__}: {e}", exc_info=True)
+    return None

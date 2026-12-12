@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Ticket notification emails (created, assigned, status, escalation, comment) and the "password updated" email are now sent from a background thread pool instead of inside the request, so a slow or unreachable SMTP server no longer delays saving a ticket or comment. Comment notifications to several people share one SMTP connection. Send failures are logged as before. The temporary-password email and the "Test email" button stay synchronous because the caller needs to know whether they succeeded.
+
 ### Security
 - Ticket attachments are no longer stored under `application/static/uploads/attachments/`, which Flask served to anyone without login or rate limiting. They now live in `instance/attachments/` (override with `ATTACHMENT_DIR`) and are reachable only through `/download_attachment/<id>`, which enforces `can_access_ticket()`. Existing files are moved automatically on first startup.
 - Attachment filenames now use a random 128-bit token (`ticket_<id>_<hex>.ext`) instead of the upload timestamp, so they can't be guessed.

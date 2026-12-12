@@ -133,7 +133,7 @@ Fixed role IDs: Admin=1, Specialist=2, Technician=3, Teacher=4. Role-based acces
 
 ### Email Notifications
 
-Outgoing mail is handled in `application/email_utils.py` (`send_ticket_notification`, `send_temp_password_email`, `send_password_updated_email`). SMTP settings are loaded from the `Organization` row on every app startup and override `.env` defaults (see `create_app()` in `main.py`).
+Outgoing mail is handled in `application/email_utils.py` (`send_ticket_notification`, `send_temp_password_email`, `send_password_updated_email`). Notification emails go through `_send_in_background()`, a 2-thread `ThreadPoolExecutor`: the request only collects plain `subject`/`recipients`/`body` dicts (it needs the DB for decrypted emails), and the `Message` is built and sent in the pool inside an app context. Don't pass ORM objects into the background job. `send_temp_password_email` and the `/email-config/test` route are deliberately synchronous: the temp password is only saved if the email sent, and the test button reports success or failure. SMTP settings are loaded from the `Organization` row on every app startup and override `.env` defaults (see `create_app()` in `main.py`).
 
 ### Scheduled Jobs
 
