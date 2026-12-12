@@ -1,7 +1,7 @@
 [project]
 name = "assistitk12"
 version = "0.1.0"
-description = "Add your description here"
+description = "IT helpdesk and ticketing system for K-12 school districts"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [

@@ -34,6 +34,8 @@ uv run pytest tests/test_auth.py           # one file
 uv run pytest tests/test_auth.py::test_login_success  # one test
 ```
 
+**CI:** `.github/workflows/ci.yml` runs `uv sync --locked`, `uv run pytest` and `uv run pip-audit` (Python 3.13) on pushes to `main`, pull requests, and weekly on Mondays. `--locked` fails if `uv.lock` is out of date, so commit `uv.lock` with any `pyproject.toml` change. When the weekly audit fails on a new vulnerability, fix it with `uv lock --upgrade-package <name> && uv sync`.
+
 **Dependency vulnerability scan** (`pip-audit` is a dev dependency):
 ```bash
 uv run pip-audit

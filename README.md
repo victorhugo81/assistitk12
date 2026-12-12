@@ -1,5 +1,7 @@
 # AssistITK12
 
+[![CI](https://github.com/victorhugo81/assistitk12_dev/actions/workflows/ci.yml/badge.svg)](https://github.com/victorhugo81/assistitk12_dev/actions/workflows/ci.yml)
+
 ![AssistITK12 Logo](/application/static/img/logo.png)
 
 AssistITK12 is a web-based ticketing system designed to help school districts manage support requests, maintenance issues, and other technical problems. It's built with Flask and Bootstrap to provide a user-friendly and efficient solution.
@@ -211,7 +213,7 @@ AssistITK12 includes the following security measures:
 - **Role-based access control** — routes are protected based on user role (Admin, Specialist, Technician). Non-admin staff cannot edit Admin accounts, escalate their own role, or manage users at another site.
 - **Account-deletion safeguards** — an Admin can't delete their own account or the last remaining Admin account.
 - **Secure-by-default configuration** — an unspecified/omitted app config resolves to `ProductionConfig` rather than debug mode (see [Production Deployment](#production-deployment)).
-- **Dependency scanning** — `pip-audit` is included as a dev dependency; run it before releases (`uv run pip-audit`).
+- **Dependency scanning** — `pip-audit` runs in CI (`.github/workflows/ci.yml`) on every push to `main`, every pull request, and weekly, and fails the build if any dependency has a known vulnerability. Run it locally with `uv run pip-audit`.
 
 ## Production Deployment
 

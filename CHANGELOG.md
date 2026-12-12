@@ -7,12 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- GitHub Actions CI (`.github/workflows/ci.yml`): runs the test suite and `pip-audit` on pushes to `main`, pull requests, and weekly.
+
 ### Changed
 - `application/routes.py` (about 2,500 lines) is now the `application/routes/` package, split by area: auth, context, organization, dashboard, users, bulk import, admin, tickets. All routes still use the one `routes` blueprint, so URLs and `url_for('routes.…')` endpoint names are unchanged.
 - Role IDs and ticket statuses now use named constants, `RoleID` and `TicketStatus` in `application/models.py`, instead of bare numbers and strings. No database change.
 - Ticket notification emails (created, assigned, status, escalation, comment) and the "password updated" email are now sent from a background thread pool instead of inside the request, so a slow or unreachable SMTP server no longer delays saving a ticket or comment. Comment notifications to several people share one SMTP connection. Send failures are logged as before. The temporary-password email and the "Test email" button stay synchronous because the caller needs to know whether they succeeded.
 
 ### Security
+- Upgraded dependencies with known vulnerabilities: werkzeug 3.1.9 and dnspython 2.9.2 (runtime), plus certifi, urllib3, msgpack and filelock (dev tooling).
 - Ticket attachments are no longer stored under `application/static/uploads/attachments/`, which Flask served to anyone without login or rate limiting. They now live in `instance/attachments/` (override with `ATTACHMENT_DIR`) and are reachable only through `/download_attachment/<id>`, which enforces `can_access_ticket()`. Existing files are moved automatically on first startup.
 - Attachment filenames now use a random 128-bit token (`ticket_<id>_<hex>.ext`) instead of the upload timestamp, so they can't be guessed.
 
