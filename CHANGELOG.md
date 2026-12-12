@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Ticket history: a read-only record of who created a ticket and who changed its status, assignee, priority, escalation or category, and when. It's shown in a new History section on the ticket page. Automatic technician assignment is recorded as "System". History is kept when a ticket is deleted, and the deletion itself is recorded. Requires migration `f7a1d3b6c820`, which adds a "created" entry for each existing ticket; earlier changes weren't tracked and can't be recovered.
 - Ticket priority (Urgent, Normal, Low) and SLA tracking. Requesters choose a priority when filing; only Admin, Specialist and Technician can change it later. Each ticket gets a due time from its priority's SLA (defaults 4 hours / 72 hours / 168 hours, set by admins under Organization → Ticket SLA). Open tickets past their due time are flagged Overdue in the ticket list, on the ticket page, and in a dashboard alert. The ticket list gains a priority filter and an "Overdue" status filter, and now sorts open tickets by escalation, then priority, then due time. New-ticket and assignment emails include the priority. Requires migration `e5b8c2d94a17`: existing tickets become Normal priority, due 72 hours after they were created.
 - GitHub Actions CI (`.github/workflows/ci.yml`): runs the test suite and `pip-audit` on pushes to `main`, pull requests, and weekly.
 
@@ -25,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The unused `get_assigned_users()` helper and its `flask_caching` cache, which was never initialized.
 
 ### Fixed
+- Saving a ticket without changes no longer reports "Ticket updated" and bumps its updated time. The category field was compared as text against a number, so it always looked changed.
+- `User.get_full_name()` no longer puts two spaces between first and last name when there's no middle name (visible in plain-text emails).
 - Under multi-worker servers (e.g. `gunicorn -w 4`) every worker started its own APScheduler, so the scheduled FTP import ran once per worker at the same time. The scheduler now runs in exactly one process, chosen by a file lock on `instance/scheduler.lock`. Schedule changes saved through any worker reach it via the database within a minute.
 
 ## [2026.6.0] - 2026-09-11

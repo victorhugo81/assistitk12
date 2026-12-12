@@ -7,7 +7,7 @@ from flask import render_template, redirect, url_for, request, flash, abort, cur
 from flask_limiter.util import get_remote_address
 from flask_login import login_required, current_user
 from flask_paginate import Pagination, get_page_args
-from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, RoleID, TicketStatus, TicketPriority
+from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, TicketHistory, RoleID, TicketStatus, TicketPriority
 from ..forms import TicketForm
 from ..utils import validate_file_upload
 from ..email_utils import send_ticket_notification
@@ -19,6 +19,31 @@ from .common import routes_blueprint, is_admin, can_access_ticket, _new_attachme
 
 
 # *********************************************************************
+def _tracked_fields(ticket):
+    """{event: (raw value, readable label)} for the fields TicketHistory tracks.
+
+    Raw values decide whether something changed; labels are what gets stored.
+    """
+    assignee = db.session.get(User, ticket.assigned_to_id) if ticket.assigned_to_id else None
+    title = db.session.get(Title, ticket.title_id) if ticket.title_id else None
+    return {
+        TicketHistory.STATUS: (ticket.tck_status, TicketStatus.LABELS.get(ticket.tck_status, ticket.tck_status)),
+        TicketHistory.ASSIGNEE: (ticket.assigned_to_id, assignee.get_full_name() if assignee else 'Unassigned'),
+        TicketHistory.PRIORITY: (ticket.priority, TicketPriority.LABELS.get(ticket.priority, ticket.priority)),
+        TicketHistory.ESCALATION: (bool(ticket.escalated), 'Escalated' if ticket.escalated else 'Not escalated'),
+        TicketHistory.CATEGORY: (ticket.title_id, title.title_name if title else '(none)'),
+    }
+
+
+def _record_changes(ticket, before, actor):
+    """Add a TicketHistory entry for each tracked field that differs from `before`."""
+    after = _tracked_fields(ticket)
+    for event, (old_raw, old_label) in before.items():
+        new_raw, new_label = after[event]
+        if new_raw != old_raw:
+            TicketHistory.record(ticket.id, event, old_label, new_label, actor=actor)
+
+
 # ****************** Tickets Management Page *******************************
 @routes_blueprint.route('/tickets', methods=['GET'])
 @login_required
@@ -170,6 +195,10 @@ def add_ticket():
         ticket.apply_sla()
         db.session.add(ticket)
         db.session.flush()
+        TicketHistory.record(ticket.id, TicketHistory.CREATED, new_value=(
+            f"{TicketStatus.LABELS[ticket.tck_status]}, {ticket.priority_label} priority"), actor=current_user)
+        if assignee:  # automatic site-technician assignment, not done by the requester
+            TicketHistory.record(ticket.id, TicketHistory.ASSIGNEE, 'Unassigned', assignee.get_full_name(), actor=None)
         
     # Handle file upload
         uploaded_file = request.files.get('attachment')
@@ -334,7 +363,8 @@ def edit_ticket(ticket_id):
     if form.validate_on_submit():
         changes_made = False
 
-        # Capture old values before any changes for email notifications
+        # Capture old values before any changes for history and email notifications
+        tracked_before = _tracked_fields(ticket)
         old_status = ticket.tck_status
         old_assigned_to_id = ticket.assigned_to_id
         old_escalated = bool(ticket.escalated)
@@ -425,6 +455,7 @@ def edit_ticket(ticket_id):
         if changes_made:
             ticket.updated_at = datetime.now(timezone.utc)
             db.session.add(ticket)
+            _record_changes(ticket, tracked_before, actor=current_user)
             db.session.commit()
 
             # Send email notifications for each change
@@ -534,7 +565,10 @@ def delete_ticket(ticket_id):
                 db.session.delete(attachment)
                 current_app.logger.debug(f"Attachment {attachment.id} marked for deletion")
 
-        # Delete the ticket
+        # Delete the ticket (its history is kept, ending with this entry)
+        TicketHistory.record(ticket.id, TicketHistory.DELETED,
+                             old_value=f"#{ticket.id} {ticket.title.title_name if ticket.title else ''}".strip(),
+                             actor=current_user)
         db.session.delete(ticket)
         db.session.commit()
         current_app.logger.info(f"Ticket {ticket_id} and attachments deleted successfully")

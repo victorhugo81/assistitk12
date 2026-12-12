@@ -78,7 +78,8 @@ class TicketContentForm(FlaskForm):
 
 
 class TicketForm(FlaskForm):
-    title_id = SelectField('Ticket Title', choices=[], validators=[DataRequired()])
+    # coerce=int so the value compares equal to Ticket.title_id (an int column).
+    title_id = SelectField('Ticket Title', choices=[], coerce=int, validators=[DataRequired()])
     contents = FieldList(FormField(TicketContentForm))
     tck_status = RadioField('Status', choices=TicketStatus.CHOICES, default=TicketStatus.PENDING, validators=[DataRequired()])
     assigned_to_id = SelectField('Assign To', choices=[], coerce=int, validators=[Optional()])

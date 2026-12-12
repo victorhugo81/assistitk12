@@ -143,7 +143,7 @@ class User(db.Model, UserMixin):
     ticket_alerts_seen_at = db.Column(db.DateTime, nullable=True)
 
     def get_full_name(self):
-        return f"{self.first_name} {self.middle_name or ''} {self.last_name}".strip()
+        return ' '.join(part for part in (self.first_name, self.middle_name, self.last_name) if part)
     
     @property
     def is_admin(self):
@@ -202,6 +202,9 @@ class Ticket(db.Model):
     contents = db.relationship('Ticket_content', back_populates='ticket', cascade='all, delete-orphan')
     site = db.relationship('Site', back_populates='tickets')
     attachments = db.relationship('Ticket_attachment', backref='ticket', lazy=True, cascade='all, delete-orphan')
+    # Read-only and not cascaded: history outlives the ticket (see TicketHistory).
+    history = db.relationship('TicketHistory', primaryjoin='Ticket.id == foreign(TicketHistory.ticket_id)',
+                              order_by='(TicketHistory.created_at, TicketHistory.id)', viewonly=True)
     
     def apply_sla(self):
         """Set due_at from created_at and the current SLA for this ticket's priority.
@@ -252,6 +255,62 @@ class Ticket_content(db.Model):
     # Relationship back to the Ticket model
     ticket = db.relationship('Ticket', back_populates='contents')
     user = db.relationship('User', backref='comments')
+
+
+class TicketHistory(db.Model):
+    """Append-only audit trail of changes to a ticket: who did what, and when.
+
+    Values are stored as readable text snapshots ("In Progress", "Jane Doe"),
+    and the actor's name is copied too, so entries stay accurate after users
+    or categories are renamed or deleted. ticket_id deliberately has no
+    foreign key: the trail (ending in a DELETED entry) survives when a ticket
+    is deleted. Nothing in the app edits or deletes these rows.
+    """
+    __tablename__ = 'ticket_history'
+
+    CREATED = 'created'
+    STATUS = 'status'
+    ASSIGNEE = 'assignee'
+    PRIORITY = 'priority'
+    ESCALATION = 'escalation'
+    CATEGORY = 'category'
+    DELETED = 'deleted'
+    EVENT_LABELS = {CREATED: 'Created', STATUS: 'Status', ASSIGNEE: 'Assignee', PRIORITY: 'Priority',
+                    ESCALATION: 'Escalation', CATEGORY: 'Category', DELETED: 'Deleted'}
+    SYSTEM_ACTOR = 'System'
+
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id', ondelete='SET NULL'), nullable=True)
+    actor_name = db.Column(db.String(160), nullable=False)
+    event = db.Column(db.String(20), nullable=False)
+    old_value = db.Column(db.String(255), nullable=True)
+    new_value = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=_utcnow, nullable=False, index=True)
+
+    user = db.relationship('User')
+
+    @property
+    def event_label(self):
+        return self.EVENT_LABELS.get(self.event, self.event.title())
+
+    @classmethod
+    def record(cls, ticket_id, event, old_value=None, new_value=None, actor=None):
+        """Add an entry to the session (the caller commits it with the change).
+
+        actor is the User who made the change, or None for automatic changes.
+        """
+        entry = cls(
+            ticket_id=ticket_id,
+            event=event,
+            old_value=None if old_value is None else str(old_value)[:255],
+            new_value=None if new_value is None else str(new_value)[:255],
+            user_id=actor.id if actor else None,
+            actor_name=(actor.get_full_name() if actor else cls.SYSTEM_ACTOR)[:160],
+            created_at=_utcnow(),
+        )
+        db.session.add(entry)
+        return entry
 
 
 class Ticket_attachment(db.Model):

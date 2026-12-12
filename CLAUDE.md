@@ -117,6 +117,7 @@ Put new routes in the matching module (or a new one imported in `__init__.py`) u
 | `User` | Belongs to `Role` and `Site`. Email stored encrypted (`email_enc` + `email_hash`, see "Encrypted Fields"); password hashed with scrypt. `ticket_alerts_seen_at` tracks the notification bell's read state. |
 | `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `TicketStatus.PENDING` (`'1-pending'`), `IN_PROGRESS` (`'2-progress'`), `COMPLETED` (`'3-completed'`). `priority` is a `TicketPriority` value (`'urgent'`, `'normal'`, `'low'`); `due_at` is its SLA due time (see "Priority & SLA"). |
 | `Ticket_content` | Comments on a ticket. |
+| `TicketHistory` | Append-only audit trail (table `ticket_history`): who changed a ticket's status, assignee, priority, escalation or category, and when (see "Ticket History"). |
 | `Ticket_attachment` | File attachments (validated by extension + magic bytes, see `application/utils.py`). Stored in `UPLOAD_ATTACHMENT` (`instance/attachments/`, or `ATTACHMENT_DIR`), never under `static/`, with random names from `_new_attachment_filename()`. |
 | `Title` | Ticket categories (e.g. "Printer Issues"), admin-managed. |
 | `Organization` | Singleton (id=1 only) — org name, SMTP config (encrypted), FTP schedule config (encrypted), and SLA hours per priority (`sla_*_hours`, NULL = default). |
@@ -146,6 +147,10 @@ Fixed role IDs, named in `RoleID` (`application/models.py`): `ADMIN`=1, `SPECIAL
 ### Priority & SLA
 
 Every ticket has a `priority` (`TicketPriority.URGENT`/`NORMAL`/`LOW`, default Normal) and a stored `due_at`. `Ticket.apply_sla()` sets `due_at = created_at + Organization.sla_hours(priority)` (calendar hours; defaults 4 / 72 / 168 in `TicketPriority.DEFAULT_SLA_HOURS`, admin-editable on the Organization page via `POST /sla-config`). Call `apply_sla()` when a ticket is created and whenever its priority changes; changing the SLA settings does **not** move existing due dates. A ticket is overdue when it isn't Completed and `due_at` has passed: use `ticket.is_overdue` in Python/templates and `Ticket.overdue_clause()` in queries, so both use the same rule. The requester picks the priority when filing; afterwards only `RoleID.TICKET_STAFF` can change it (same rule as Escalate). The ticket list supports `priority_filter` and `status_filter=overdue`, and sorts open tickets by escalated → priority → `due_at`. Badges come from the `includes/ticket_badges.html` macros.
+
+### Ticket History
+
+`TicketHistory` records ticket creation, status, assignee, priority, escalation and category changes, and ticket deletion. Each entry stores `actor_name` and readable `old_value`/`new_value` text snapshots, so it stays accurate after users or categories are renamed or deleted (`user_id` is `SET NULL` on user delete). `ticket_id` has **no foreign key** on purpose: a ticket's history survives its deletion, ending in a `deleted` entry. In `edit_ticket`, `_tracked_fields(ticket)` is captured before changes and `_record_changes()` diffs against it just before commit; any new route that changes a tracked field must record it the same way (or via `TicketHistory.record(...)`) in the same commit. Automatic changes (the site-technician auto-assignment on create) use `actor=None`, shown as "System". Never add code that edits or deletes history rows. The ticket page shows the trail in its History section.
 
 ### Ticket Notification Bell
 

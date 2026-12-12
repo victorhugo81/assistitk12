@@ -67,6 +67,15 @@
                                                         </a>
                                                     </li>
 
+                                                    <!-- History Link -->
+                                                    <li class="nav-item pt-2">
+                                                        <a class="nav-link text-dark d-flex" data-scroll=""
+                                                            href="#tickethistory">
+                                                            <i class="material-symbols-rounded text-lg me-2">history</i>
+                                                            <span class="text-sm">History</span>
+                                                        </a>
+                                                    </li>
+
                                                     {% if current_user.role_id in [1, 2] %}
                                                     <!-- Assign To Section -->
                                                     <li>
@@ -273,6 +282,44 @@
                                         </div>
                                     </div>
 
+                                    <!-- Ticket History (read-only audit trail) -->
+                                    <div class="ticket-content-box" id="tickethistory">
+                                        <h3>History</h3>
+                                        {% if ticket.history %}
+                                        <div class="table-responsive">
+                                            <table class="table table-sm ticket-history mb-0">
+                                                <caption class="visually-hidden">Changes to this ticket, oldest first</caption>
+                                                <thead>
+                                                    <tr>
+                                                        <th scope="col" class="text-uppercase text-xxs font-weight-bolder">When</th>
+                                                        <th scope="col" class="text-uppercase text-xxs font-weight-bolder">Who</th>
+                                                        <th scope="col" class="text-uppercase text-xxs font-weight-bolder">Change</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {% for entry in ticket.history %}
+                                                    <tr>
+                                                        <td class="text-sm text-nowrap">{{ entry.created_at | localtime }}</td>
+                                                        <td class="text-sm">{{ entry.actor_name }}</td>
+                                                        <td class="text-sm">
+                                                            {% if entry.event == 'created' %}
+                                                                Created the ticket{% if entry.new_value %} ({{ entry.new_value }}){% endif %}
+                                                            {% else %}
+                                                                <strong>{{ entry.event_label }}:</strong>
+                                                                {{ entry.old_value or '(none)' }}
+                                                                <span aria-hidden="true">&rarr;</span><span class="visually-hidden">changed to</span>
+                                                                {{ entry.new_value or '(none)' }}
+                                                            {% endif %}
+                                                        </td>
+                                                    </tr>
+                                                    {% endfor %}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                        {% else %}
+                                        <p class="text-sm text-muted mb-0">No changes recorded yet.</p>
+                                        {% endif %}
+                                    </div>
 
                                     <!-- Submit and Back Buttons -->
                                     <div class="input-group input-group-outline justify-content-end gap-2">
