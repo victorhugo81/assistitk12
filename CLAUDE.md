@@ -156,7 +156,7 @@ Every ticket has a `priority` (`TicketPriority.URGENT`/`NORMAL`/`LOW`, default N
 
 ### Ticket Visibility
 
-`_tickets_visible_to_current_user()` in `application/routes/tickets.py` returns the ticket query scoped to what the current user may see (Admin/Specialist: all; Technician: their site; others: their own). The ticket list and the "N other tickets for this device" count both use it. Use it for any new query that lists or counts tickets for a user, so counts can't reveal tickets the user can't open.
+`_tickets_visible_to_current_user()` in `application/routes/tickets.py` returns the ticket query scoped to what the current user may see. It must match `can_access_ticket()`: Admin/Specialist see all; Technicians see tickets whose **`Ticket.site_id`** is theirs (not the requester's current site, which changes when users move schools); others see the tickets they filed. The ticket list and the "N other tickets for this device" count both use it. Use it for any new query that lists or counts tickets for a user, so counts can't reveal tickets the user can't open.
 
 ### Ticket History
 
@@ -207,6 +207,8 @@ These constraints must be preserved when modifying bulk import, auth, or user-ma
 **Access control helpers**
 - `is_admin()` and `is_tech_role()` in `application/routes/common.py` call `abort(403)` — they are not decorators. They must be called as the first statement inside the route function body (before any DB access) so an early abort can't be bypassed by later code.
 - `can_access_ticket()` must be used by any route that reads/mutates a single ticket by ID (see "Ticket Authorization" above) — don't re-derive an inline `role_id in [...]` check.
+- Anything that lists, counts or exports tickets must start from `_tickets_visible_to_current_user()`, which scopes by `Ticket.site_id` exactly like `can_access_ticket()`. Never scope tickets through the requester's `User.site_id`.
+- In `edit_ticket`, field-level permissions are enforced on the server, not just hidden in the template: only `RoleID.ALL_TICKETS` (Admin/Specialist) may change the assignee, and only `RoleID.TICKET_STAFF` may change priority or escalation.
 
 **Login**
 - Login always runs a password-hash comparison (against a fixed dummy hash for a nonexistent account) and shows one generic failure message, regardless of whether the account doesn't exist, has the wrong password, is inactive, or is locked. Don't reintroduce per-case messages or short-circuit the hash comparison — both were real account-enumeration vectors.

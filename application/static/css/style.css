@@ -1628,6 +1628,12 @@ h3.bg-gradient-main.custom-title-card .text-uppercase { color: var(--color-text)
   width: auto;
   min-width: 150px;
   height: 44px;
+  /* One line, centered; the button grows to fit longer labels ("Add Notification")
+     instead of wrapping inside its fixed height. */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   border-radius: var(--radius-md);
   transition: var(--transition-fast);
 }

@@ -25,14 +25,17 @@ from .common import routes_blueprint, is_admin, can_access_ticket, _new_attachme
 def _tickets_visible_to_current_user():
     """Ticket query limited to what the current user may see in the ticket list.
 
-    Admin/Specialist: every ticket. Technician: tickets filed at their site.
-    Everyone else: only their own tickets.
+    Must match can_access_ticket(): Admin/Specialist see every ticket,
+    Technicians see tickets whose site (Ticket.site_id) is theirs, everyone
+    else sees the tickets they filed. Scoping by the ticket's own site, not
+    the requester's current site, keeps a ticket at its school when the
+    requester later moves to another one.
     """
-    query = Ticket.query.join(User, Ticket.user_id == User.id).join(Site, Site.id == User.site_id)
+    query = Ticket.query
     if current_user.role_id == RoleID.TECHNICIAN:
-        query = query.filter(Site.id == current_user.site_id)
+        query = query.filter(Ticket.site_id == current_user.site_id)
     elif current_user.role_id not in RoleID.TICKET_STAFF:
-        query = query.filter(Site.id == current_user.site_id, Ticket.user_id == current_user.id)
+        query = query.filter(Ticket.user_id == current_user.id)
     return query
 
 
@@ -86,7 +89,7 @@ def _filtered_tickets(args):
 
     site_filter = args.get('site_filter', '')
     if site_filter.isdigit():
-        query = query.filter(Site.id == int(site_filter))
+        query = query.filter(Ticket.site_id == int(site_filter))
 
     # 'overdue' is a pseudo-status: open and past its due time
     status_filter = args.get('status_filter', '').strip()
@@ -242,7 +245,7 @@ def export_tickets():
              .outerjoin(completed_at, completed_at.c.ticket_id == Ticket.id)
              .add_columns(completed_at.c.completed_at)
              .options(joinedload(Ticket.title), joinedload(Ticket.assigned_to),
-                      joinedload(Ticket.user).joinedload(User.site))
+                      joinedload(Ticket.user), joinedload(Ticket.site))
              .order_by(*_ticket_list_order()))
 
     current_app.logger.info(
@@ -268,7 +271,7 @@ def export_tickets():
                 ticket.id,
                 _local_time(ticket.created_at),
                 ticket.title.title_name if ticket.title else '',
-                ticket.user.site.site_name if ticket.user and ticket.user.site else '',
+                ticket.site.site_name if ticket.site else '',
                 ticket.user.get_full_name() if ticket.user else '',
                 ticket.assigned_to.get_full_name() if ticket.assigned_to else '',
                 TicketStatus.LABELS.get(ticket.tck_status, ticket.tck_status),
@@ -509,7 +512,8 @@ def edit_ticket(ticket_id):
         if ticket.tck_status != form.tck_status.data:
             ticket.tck_status = form.tck_status.data
             changes_made = True
-        if ticket.assigned_to_id != form.assigned_to_id.data:
+        # Only Admin/Specialist can reassign (the only roles shown the "Assigned to" control)
+        if current_user.role_id in RoleID.ALL_TICKETS and ticket.assigned_to_id != form.assigned_to_id.data:
             ticket.assigned_to_id = form.assigned_to_id.data
             changes_made = True
         if 'device_tag' in request.form:

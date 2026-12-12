@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Ticket notification emails (created, assigned, status, escalation, comment) and the "password updated" email are now sent from a background thread pool instead of inside the request, so a slow or unreachable SMTP server no longer delays saving a ticket or comment. Comment notifications to several people share one SMTP connection. Send failures are logged as before. The temporary-password email and the "Test email" button stay synchronous because the caller needs to know whether they succeeded.
 
 ### Security
+- The ticket list and CSV export scoped Technicians by the requester's *current* site, while ticket pages, the dashboard and the notification bell use the ticket's own site. After a user changed schools, their old tickets appeared in the new school's technician's list and export (and disappeared from the original school's). The list, export and device-ticket count now use the ticket's site, like the rest of the app. The list's Site column and site filter also use the ticket's site.
+- Only Admins and Specialists can change a ticket's assignee, as the page already implied. Previously the server accepted `assigned_to_id` from anyone who could edit the ticket, including the requester.
 - Upgraded dependencies with known vulnerabilities: werkzeug 3.1.9 and dnspython 2.9.2 (runtime), plus certifi, urllib3, msgpack and filelock (dev tooling).
 - Ticket attachments are no longer stored under `application/static/uploads/attachments/`, which Flask served to anyone without login or rate limiting. They now live in `instance/attachments/` (override with `ATTACHMENT_DIR`) and are reachable only through `/download_attachment/<id>`, which enforces `can_access_ticket()`. Existing files are moved automatically on first startup.
 - Attachment filenames now use a random 128-bit token (`ticket_<id>_<hex>.ext`) instead of the upload timestamp, so they can't be guessed.
@@ -29,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The unused `get_assigned_users()` helper and its `flask_caching` cache, which was never initialized.
 
 ### Fixed
+- The "Add Notification" button's label wrapped and was cut off. Add buttons on all list pages now keep their label on one line and grow to fit it.
 - Filter and "items per page" dropdowns on the ticket, user, site, role, title and notification lists did nothing in the browser: their inline `onchange` handlers were blocked by the Content-Security-Policy. They now submit through a nonce'd script (`data-autosubmit`). The ticket list's filters are now one form, and changing "items per page" keeps the active filters.
 - Saving a ticket without changes no longer reports "Ticket updated" and bumps its updated time. The category field was compared as text against a number, so it always looked changed.
 - `User.get_full_name()` no longer puts two spaces between first and last name when there's no middle name (visible in plain-text emails).
