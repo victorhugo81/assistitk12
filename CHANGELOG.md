@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+- Ticket attachments are no longer stored under `application/static/uploads/attachments/`, which Flask served to anyone without login or rate limiting. They now live in `instance/attachments/` (override with `ATTACHMENT_DIR`) and are reachable only through `/download_attachment/<id>`, which enforces `can_access_ticket()`. Existing files are moved automatically on first startup.
+- Attachment filenames now use a random 128-bit token (`ticket_<id>_<hex>.ext`) instead of the upload timestamp, so they can't be guessed.
+
+### Fixed
+- Under multi-worker servers (e.g. `gunicorn -w 4`) every worker started its own APScheduler, so the scheduled FTP import ran once per worker at the same time. The scheduler now runs in exactly one process, chosen by a file lock on `instance/scheduler.lock`. Schedule changes saved through any worker reach it via the database within a minute.
+
 ## [2026.6.0] - 2026-09-11
 - Add notification bell
 - Clean up CSS theme

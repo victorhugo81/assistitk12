@@ -262,8 +262,7 @@ assistitk12/
 │   │   ├── download/
 │   │   │   └── user_bulk_template_upload.csv
 │   │   ├── js/
-│   │   ├── img/
-│   │   └── uploads/
+│   │   └── img/
 │   └── templates/
 │       ├── includes/
 │       │   ├── footer.html

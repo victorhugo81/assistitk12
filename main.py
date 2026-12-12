@@ -41,13 +41,19 @@ def create_app(config_name=None):
         static_folder='application/static'
     )
 
-    app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, 'application/static/uploads')
-    os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
-    app.config['UPLOAD_ATTACHMENT'] = os.path.join(app.root_path, 'application/static/uploads/attachments')
-    os.makedirs(app.config['UPLOAD_ATTACHMENT'], exist_ok=True)
-
     # Use environment-specific configuration
     app.config.from_object(config[config_name])
+
+    # Ticket attachments live OUTSIDE the static folder so the only way to
+    # reach one is the download_attachment route, which enforces
+    # can_access_ticket(). Anything under static/ is served to anyone,
+    # unauthenticated and un-rate-limited. Override with ATTACHMENT_DIR.
+    app.config.setdefault(
+        'UPLOAD_ATTACHMENT',
+        os.environ.get('ATTACHMENT_DIR') or os.path.join(app.instance_path, 'attachments'),
+    )
+    os.makedirs(app.config['UPLOAD_ATTACHMENT'], exist_ok=True)
+    _move_legacy_attachments(app)
 
     # Production startup guards — catch misconfiguration before the app serves traffic.
     # Checked against the resolved config class (not the string key) so that
@@ -187,39 +193,159 @@ def create_app(config_name=None):
         except Exception:
             pass  # DB not ready on first run — env var defaults remain active
 
-    # Register FTP schedule from Organization if enabled
-    with app.app_context():
-        _register_org_ftp_schedule()
-
-    if not scheduler.running:
+    # Only ONE process may run the scheduler. Under `gunicorn -w 4` every
+    # worker calls create_app(); without this lock each would start its own
+    # APScheduler and the FTP import would run 4 times concurrently.
+    if not scheduler.running and _acquire_scheduler_lock(app):
+        with app.app_context():
+            sync_org_ftp_schedule()
+        # Settings saved through another worker reach this process via the DB.
+        scheduler.add_job(
+            id='org_ftp_schedule_sync',
+            func=_sync_org_ftp_schedule_job,
+            trigger='interval',
+            seconds=60,
+            replace_existing=True,
+            max_instances=1,
+            coalesce=True,
+        )
         scheduler.start()
 
     return app
 
 
-def _register_org_ftp_schedule():
-    """Register (or remove) the single org-level FTP cron job based on Organization settings."""
+# --------------------------------------------------------------------------
+# Attachment storage
+# --------------------------------------------------------------------------
+
+def _move_legacy_attachments(app):
+    """One-time move of attachments out of the old, publicly served
+    static/uploads/attachments folder into UPLOAD_ATTACHMENT.
+
+    Safe to run from several workers at once: a file another worker already
+    moved is simply skipped.
+    """
+    import shutil
+    legacy_dir = os.path.join(app.root_path, 'application', 'static', 'uploads', 'attachments')
+    target_dir = app.config['UPLOAD_ATTACHMENT']
+    if not os.path.isdir(legacy_dir) or os.path.abspath(legacy_dir) == os.path.abspath(target_dir):
+        return
+    for name in os.listdir(legacy_dir):
+        src = os.path.join(legacy_dir, name)
+        dst = os.path.join(target_dir, name)
+        if not os.path.isfile(src):
+            continue
+        try:
+            if os.path.exists(dst):
+                app.logger.warning(f"Legacy attachment {name!r} already exists in {target_dir}; left in place.")
+                continue
+            shutil.move(src, dst)
+            app.logger.info(f"Moved legacy attachment {name!r} to private storage.")
+        except FileNotFoundError:
+            pass  # another worker moved it first
+        except OSError as e:
+            app.logger.error(f"Could not move legacy attachment {name!r}: {e}")
+    # Remove the now-empty public folders so nothing is left to serve.
+    for d in (legacy_dir, os.path.dirname(legacy_dir)):
+        try:
+            os.rmdir(d)
+        except OSError:
+            break  # not empty or already gone
+
+
+# --------------------------------------------------------------------------
+# Scheduler (single-process)
+# --------------------------------------------------------------------------
+
+_scheduler_lock_file = None  # held open for the life of the owning process (True on Windows)
+_UNSET = object()
+_ftp_schedule_signature = _UNSET  # last FTP schedule applied in this process
+
+
+def _acquire_scheduler_lock(app):
+    """Return True if this process should run the scheduler.
+
+    Uses a non-blocking exclusive flock on instance/scheduler.lock. The OS
+    releases it when the owning process exits, so a replacement worker can
+    take over. On platforms without fcntl (Windows) there is no multi-worker
+    gunicorn, so the single process just runs the scheduler.
+    """
+    global _scheduler_lock_file
+    if _scheduler_lock_file is not None:
+        return True
+    try:
+        import fcntl
+    except ImportError:
+        _scheduler_lock_file = True
+        return True
+    os.makedirs(app.instance_path, exist_ok=True)
+    lock_file = open(os.path.join(app.instance_path, 'scheduler.lock'), 'w')
+    try:
+        fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock_file.close()
+        app.logger.info("Scheduler already running in another process; not starting it here.")
+        return False
+    _scheduler_lock_file = lock_file
+    app.logger.info(f"Scheduler started in process {os.getpid()}.")
+    return True
+
+
+def owns_scheduler():
+    """True if the scheduler runs in this process."""
+    return _scheduler_lock_file is not None
+
+
+def sync_org_ftp_schedule():
+    """Make the 'org_ftp_schedule' job match the Organization settings.
+
+    Must be called inside an app context. Does nothing in a process that
+    doesn't run the scheduler; that process's changes reach the scheduler
+    owner through the database within a minute (see the sync job).
+    The job is only re-added when the settings actually changed: replacing a
+    cron job recomputes its next run from "now", which could skip a run
+    that is due at that very moment.
+    """
+    global _ftp_schedule_signature
+    if not owns_scheduler():
+        return
     try:
         from application.models import Organization
         from application.scheduled_jobs import run_org_ftp_schedule
         org = db.session.get(Organization, 1)
         if org and org.ftp_schedule_enabled and org.ftp_schedule_hour is not None:
+            signature = (org.ftp_schedule_days or '*', org.ftp_schedule_hour, org.ftp_schedule_minute or 0)
+        else:
+            signature = None
+
+        if signature == _ftp_schedule_signature:
+            return
+        if signature:
+            day_of_week, hour, minute = signature
             scheduler.add_job(
                 id='org_ftp_schedule',
                 func=run_org_ftp_schedule,
                 trigger='cron',
-                day_of_week=org.ftp_schedule_days or '*',
-                hour=org.ftp_schedule_hour,
-                minute=org.ftp_schedule_minute or 0,
-                replace_existing=True
+                day_of_week=day_of_week,
+                hour=hour,
+                minute=minute,
+                replace_existing=True,
+                max_instances=1,
+                coalesce=True,
             )
         else:
             try:
                 scheduler.remove_job('org_ftp_schedule')
             except Exception:
                 pass
+        _ftp_schedule_signature = signature
     except Exception:
         pass  # DB not ready on first run
+
+
+def _sync_org_ftp_schedule_job():
+    with scheduler.app.app_context():
+        sync_org_ftp_schedule()
 
 if __name__ == "__main__":
     # Get environment from environment variable or use default

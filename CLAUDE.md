@@ -101,7 +101,7 @@ All routes live in a single Blueprint (`routes_blueprint`) registered in `applic
 | `User` | Belongs to `Role` and `Site`. Email stored encrypted (`email_enc` + `email_hash`, see "Encrypted Fields"); password hashed with scrypt. `ticket_alerts_seen_at` tracks the notification bell's read state. |
 | `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `'1-pending'`, `'2-progress'`, `'3-completed'`. |
 | `Ticket_content` | Comments on a ticket. |
-| `Ticket_attachment` | File attachments (validated by extension + magic bytes, see `application/utils.py`). |
+| `Ticket_attachment` | File attachments (validated by extension + magic bytes, see `application/utils.py`). Stored in `UPLOAD_ATTACHMENT` (`instance/attachments/`, or `ATTACHMENT_DIR`), never under `static/`, with random names from `_new_attachment_filename()`. |
 | `Title` | Ticket categories (e.g. "Printer Issues"), admin-managed. |
 | `Organization` | Singleton (id=1 only) — org name, SMTP config (encrypted), and FTP schedule config (encrypted). |
 | `Notification` | Admin-authored site-wide banner messages (only one `Active` at a time) — unrelated to the ticket-notification bell. |
@@ -137,7 +137,7 @@ Outgoing mail is handled in `application/email_utils.py` (`send_ticket_notificat
 
 ### Scheduled Jobs
 
-`application/scheduled_jobs.py` contains the FTP transfer task. The APScheduler job (`org_ftp_schedule`) is registered/removed at startup based on `Organization.ftp_schedule_enabled`. Scheduler config is set in `main.py`; the REST API is disabled (`SCHEDULER_API_ENABLED = False`).
+`application/scheduled_jobs.py` contains the FTP transfer task. The scheduler runs in **exactly one process**: `create_app()` only starts it if `_acquire_scheduler_lock()` gets a non-blocking `flock` on `instance/scheduler.lock` (otherwise every gunicorn worker would run the FTP import). The owning process registers `org_ftp_schedule` from `Organization` settings via `sync_org_ftp_schedule()`, and an `org_ftp_schedule_sync` interval job re-runs that every 60s so settings saved through another worker take effect. `sync_org_ftp_schedule()` is a no-op in non-owner processes and only re-adds the cron job when the settings changed. Routes must call it rather than `scheduler.add_job` directly. The REST API is disabled (`SCHEDULER_API_ENABLED = False`).
 
 ### Templates & Frontend
 
@@ -175,6 +175,9 @@ These constraints must be preserved when modifying bulk import, auth, or user-ma
 
 **Login**
 - Login always runs a password-hash comparison (against a fixed dummy hash for a nonexistent account) and shows one generic failure message, regardless of whether the account doesn't exist, has the wrong password, is inactive, or is locked. Don't reintroduce per-case messages or short-circuit the hash comparison — both were real account-enumeration vectors.
+
+**Attachments**
+- Never store user uploads under `application/static/`: Flask serves that folder to anyone, unauthenticated and un-rate-limited. Serve them only through a route that calls `can_access_ticket()`.
 
 **Content-Security-Policy**
 - `main.py` issues a fresh nonce per request (`g.csp_nonce`); `script-src` allows only `'self'` plus that nonce, with no `'unsafe-inline'`. Any new inline `<script>` block needs `nonce="{{ g.csp_nonce }}"` or the browser silently blocks it.

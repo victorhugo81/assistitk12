@@ -224,6 +224,10 @@ For production environments:
    ```
    > **Important:** `create_app()` with no argument now resolves to `ProductionConfig` by default (secure-by-default), but always pass `'production'` explicitly in the launch command anyway — don't rely on the default alone.
 
+   > **Scheduler and workers:** only one worker runs the background scheduler (the FTP import). It is chosen by a lock file in `instance/scheduler.lock`, so every worker must share the same `instance/` folder. Don't use `gunicorn --preload`: the scheduler would then run in the master process.
+
+   > **Attachments:** ticket attachments are stored in `instance/attachments/` (set `ATTACHMENT_DIR` to use another path). Back this folder up, and don't serve it from your web server: downloads must go through the app so access checks apply.
+
 2. Set up a reverse proxy with Nginx or Apache
 
 3. Update your `.env` file with production settings:
@@ -284,8 +288,7 @@ assistitk12/
 │   │   ├── download/
 │   │   │   └── user_bulk_template_upload.csv
 │   │   ├── js/
-│   │   ├── img/
-│   │   └── uploads/
+│   │   └── img/
 │   └── templates/
 │       ├── includes/
 │       │   ├── footer.html

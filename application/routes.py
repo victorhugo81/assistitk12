@@ -8,7 +8,7 @@ from .models import User, Role, Site, Notification, Organization, Ticket, Title,
 from .forms import LoginForm, UserForm, RoleForm, SiteForm, NotificationForm, OrganizationForm, EmailConfigForm, TicketForm, TitleForm, TicketContentForm
 from .utils import validate_password, validate_file_upload, encrypt_mail_password, decrypt_mail_password, hash_email, get_app_version
 from .email_utils import send_ticket_notification, send_temp_password_email, send_password_updated_email
-from main import db, login_manager, mail, limiter, scheduler
+from main import db, login_manager, mail, limiter, sync_org_ftp_schedule
 from flask_mail import Message
 from datetime import datetime, timedelta, timezone
 import time, os, re, csv, logging, secrets, ftplib, io, socket
@@ -199,6 +199,15 @@ def is_tech_role():
     """
     if not current_user.is_authenticated or current_user.role_id not in [2, 3]:  # Assuming 2 = Specialist, 3 = Technician
         abort(403)
+
+def _new_attachment_filename(ticket_id, file_ext):
+    """Unguessable on-disk name for a ticket attachment.
+
+    The random part means a filename can't be derived from the ticket ID and
+    upload time, as an extra layer behind the private storage folder and the
+    can_access_ticket() check in download_attachment.
+    """
+    return secure_filename(f"ticket_{ticket_id}_{secrets.token_hex(16)}{file_ext}")
 
 def can_access_ticket(ticket):
     """
@@ -1182,26 +1191,9 @@ def ftp_save_settings():
     db.session.add(org)
     db.session.commit()
 
-    # Sync APScheduler job (non-fatal if scheduler unavailable)
-    try:
-        from application.scheduled_jobs import run_org_ftp_schedule
-        if schedule_enabled and org.ftp_schedule_hour is not None:
-            scheduler.add_job(
-                id='org_ftp_schedule',
-                func=run_org_ftp_schedule,
-                trigger='cron',
-                day_of_week=org.ftp_schedule_days,
-                hour=org.ftp_schedule_hour,
-                minute=org.ftp_schedule_minute,
-                replace_existing=True
-            )
-        else:
-            try:
-                scheduler.remove_job('org_ftp_schedule')
-            except Exception:
-                pass
-    except Exception:
-        pass
+    # Apply now if this worker runs the scheduler; otherwise the scheduler's
+    # process picks the change up from the DB within a minute.
+    sync_org_ftp_schedule()
 
     if schedule_enabled:
         flash('FTP settings and schedule saved.', 'success')
@@ -2025,9 +2017,7 @@ def add_ticket():
                 return redirect(request.url)
 
             file_ext = os.path.splitext(uploaded_file.filename)[1].lower()
-            # Generate a unique filename
-            new_filename = f"ticket_{ticket.id}_{datetime.now().strftime('%Y%m%d-%H%M%S')}{file_ext}"
-            filename = secure_filename(new_filename)
+            filename = _new_attachment_filename(ticket.id, file_ext)
             upload_folder = current_app.config['UPLOAD_ATTACHMENT']
             os.makedirs(upload_folder, exist_ok=True)
             filepath = os.path.join(upload_folder, filename)
@@ -2219,9 +2209,7 @@ def edit_ticket(ticket_id):
                 return redirect(request.url)
 
             file_ext = os.path.splitext(uploaded_file.filename)[1].lower()
-            # Create filename with ticket ID
-            new_filename = f"ticket_{ticket.id}_{datetime.now().strftime('%Y%m%d-%H%M%S')}{file_ext}"
-            filename = secure_filename(new_filename)
+            filename = _new_attachment_filename(ticket.id, file_ext)
             upload_folder = current_app.config['UPLOAD_ATTACHMENT']
             os.makedirs(upload_folder, exist_ok=True)
             filepath = os.path.join(upload_folder, filename)
