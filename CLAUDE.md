@@ -92,14 +92,28 @@ Tests inject their own `TestingConfig` via `conftest.py` (in-memory SQLite, CSRF
 
 ### Routing
 
-All routes live in a single Blueprint (`routes_blueprint`) registered in `application/routes.py`. There is no sub-blueprint structure. Routes are organized by comment blocks within the single file: Auth (login, logout, set-password, lockout), Users/Roles/Sites/Notifications/Organization (admin management), Tickets (list with site/status/assigned-user/category filters, add, edit, delete, AJAX comments, file attachments), Ticket Titles (categories), Dashboard (`/` — stat counts + Chart.js charts), Profile, Bulk user import (manual CSV upload and FTP), and the ticket-notification bell (context processor + mark-seen endpoint).
+All routes share one Blueprint, `routes_blueprint` (name `'routes'`, so every endpoint is `routes.<function>`, e.g. `url_for('routes.tickets')`). The code is split by area into the `application/routes/` package; each module registers its routes on that blueprint when `application/routes/__init__.py` imports it:
+
+| Module | Contents |
+|---|---|
+| `common.py` | The blueprint, plus `is_admin()`, `is_tech_role()`, `can_access_ticket()`, `_new_attachment_filename()` |
+| `context.py` | Context processors (banner, app version, notification bell), mark-seen endpoint, forced password change `before_request`, 403 handler |
+| `auth.py` | Login, logout, set-password, Flask-Login user loader |
+| `organization.py` | Organization settings, SMTP config, test email |
+| `dashboard.py` | Dashboard (`/` — stat counts + Chart.js charts) and profile |
+| `users.py` | User list/add/edit/delete, send temp password |
+| `bulk_import.py` | Manual CSV and FTP import of users and sites, FTP settings |
+| `admin.py` | Roles, sites, banner notifications, ticket titles |
+| `tickets.py` | Ticket list/add/edit/delete, AJAX comments, attachments |
+
+Put new routes in the matching module (or a new one imported in `__init__.py`) using `@routes_blueprint.route`. Keep the single blueprint: separate blueprints would rename every endpoint used by `url_for` in the templates.
 
 ### Models (`application/models.py`)
 
 | Model | Notes |
 |---|---|
 | `User` | Belongs to `Role` and `Site`. Email stored encrypted (`email_enc` + `email_hash`, see "Encrypted Fields"); password hashed with scrypt. `ticket_alerts_seen_at` tracks the notification bell's read state. |
-| `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `'1-pending'`, `'2-progress'`, `'3-completed'`. |
+| `Ticket` | Created by a `User`, optionally assigned to another `User`, belongs to a `Site` and `Title`. `tck_status` is one of `TicketStatus.PENDING` (`'1-pending'`), `IN_PROGRESS` (`'2-progress'`), `COMPLETED` (`'3-completed'`). |
 | `Ticket_content` | Comments on a ticket. |
 | `Ticket_attachment` | File attachments (validated by extension + magic bytes, see `application/utils.py`). Stored in `UPLOAD_ATTACHMENT` (`instance/attachments/`, or `ATTACHMENT_DIR`), never under `static/`, with random names from `_new_attachment_filename()`. |
 | `Title` | Ticket categories (e.g. "Printer Issues"), admin-managed. |
@@ -119,17 +133,17 @@ SMTP passwords and FTP credentials stored in `Organization` are also Fernet-encr
 
 ### Roles
 
-Fixed role IDs: Admin=1, Specialist=2, Technician=3, Teacher=4. Role-based access is checked via `current_user.is_admin` and `current_user.is_tech_role` (Specialist or Technician) properties on `User`.
+Fixed role IDs, named in `RoleID` (`application/models.py`): `ADMIN`=1, `SPECIALIST`=2, `TECHNICIAN`=3, `TEACHER`=4, `STAFF`=5, plus groups `TECH` (Specialist, Technician), `ALL_TICKETS` (Admin, Specialist), `TICKET_STAFF` (Admin, Specialist, Technician) and `BUILT_IN` (can't be edited/deleted). Use these instead of bare numbers, and `TicketStatus` instead of status strings. Role-based access is checked via `current_user.is_admin` and `current_user.is_tech_role` (Specialist or Technician) properties on `User`. Note those properties compare the role *name*, while the `is_admin()`/`is_tech_role()` route helpers compare the role *ID*.
 
 ### Ticket Authorization
 
-`can_access_ticket(ticket)` in `application/routes.py` is the single authorization check for ticket detail/comment/attachment routes (`edit_ticket`, `add_comment`, `download_attachment`, `delete_attachment`). Admin/Specialist can access any ticket; Technician is scoped to their own site (matching the `/tickets` list filter); everyone else only their own tickets. New ticket-detail-style routes must call this helper rather than re-deriving a role check.
+`can_access_ticket(ticket)` in `application/routes/common.py` is the single authorization check for ticket detail/comment/attachment routes (`edit_ticket`, `add_comment`, `download_attachment`, `delete_attachment`). Admin/Specialist can access any ticket; Technician is scoped to their own site (matching the `/tickets` list filter); everyone else only their own tickets. New ticket-detail-style routes must call this helper rather than re-deriving a role check.
 
 `edit_user`: non-admin "tech role" staff (Specialist/Technician) may only edit non-admin users at their own site — both the form's dynamic `role_id`/`site_id` choices and the submitted values are checked server-side. `delete_user` blocks deleting your own account or the last remaining Admin.
 
 ### Ticket Notification Bell
 
-`User.ticket_alerts_seen_at` (nullable `DateTime`) records when a user last opened the bell dropdown; `NULL` means everything currently visible counts as new. `inject_new_ticket_alerts()` (an `app_context_processor` in `routes.py`) computes `new_ticket_count` and `new_tickets` for every template, using the same site scoping as the `/tickets` list, and returns zeroed defaults for anyone who isn't `is_admin`/`is_tech_role`. It deliberately **includes** tickets the viewer created themselves — the same admin/technician often both files and resolves tickets. `POST /notifications/tickets/mark-seen` sets the timestamp; the bell markup (`includes/nav.html`) and its mark-seen script (`includes/footer.html`) both need `nonce="{{ g.csp_nonce }}"` like every other inline script.
+`User.ticket_alerts_seen_at` (nullable `DateTime`) records when a user last opened the bell dropdown; `NULL` means everything currently visible counts as new. `inject_new_ticket_alerts()` (an `app_context_processor` in `application/routes/context.py`) computes `new_ticket_count` and `new_tickets` for every template, using the same site scoping as the `/tickets` list, and returns zeroed defaults for anyone who isn't `is_admin`/`is_tech_role`. It deliberately **includes** tickets the viewer created themselves — the same admin/technician often both files and resolves tickets. `POST /notifications/tickets/mark-seen` sets the timestamp; the bell markup (`includes/nav.html`) and its mark-seen script (`includes/footer.html`) both need `nonce="{{ g.csp_nonce }}"` like every other inline script.
 
 ### Email Notifications
 
@@ -170,7 +184,7 @@ These constraints must be preserved when modifying bulk import, auth, or user-ma
 - `SECRET_KEY` is the single master key for Fernet encryption (emails, SMTP passwords, FTP credentials) and HMAC email hashes. Rotating `SECRET_KEY` without first re-encrypting all `email_enc`/`mail_password`/`ftp_*_enc` rows will make all stored PII permanently unreadable. Any key-rotation work requires a migration script run before the key change.
 
 **Access control helpers**
-- `is_admin()` and `is_tech_role()` in `application/routes.py` call `abort(403)` — they are not decorators. They must be called as the first statement inside the route function body (before any DB access) so an early abort can't be bypassed by later code.
+- `is_admin()` and `is_tech_role()` in `application/routes/common.py` call `abort(403)` — they are not decorators. They must be called as the first statement inside the route function body (before any DB access) so an early abort can't be bypassed by later code.
 - `can_access_ticket()` must be used by any route that reads/mutates a single ticket by ID (see "Ticket Authorization" above) — don't re-derive an inline `role_id in [...]` check.
 
 **Login**

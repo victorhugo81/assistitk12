@@ -253,7 +253,7 @@ assistitk12/
 │   ├── __init__.py
 │   ├── models.py
 │   ├── forms.py
-│   ├── routes.py
+│   ├── routes/          # page routes, split by area (one blueprint)
 │   ├── utils.py
 │   ├── email_utils.py
 │   ├── scheduled_jobs.py

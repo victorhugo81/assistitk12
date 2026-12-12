@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from flask import current_app
 from flask_mail import Message
 from main import mail, db
+from application.models import TicketStatus
 
 # Notification emails are sent from a small background pool so a slow or
 # unreachable SMTP server can't hold up the request that triggered them.
@@ -11,11 +12,7 @@ from main import mail, db
 # are joined at interpreter exit).
 _mail_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix='mail')
 
-STATUS_LABELS = {
-    '1-pending': 'Pending',
-    '2-progress': 'In Progress',
-    '3-completed': 'Completed',
-}
+STATUS_LABELS = TicketStatus.LABELS
 
 
 def _is_mail_configured():

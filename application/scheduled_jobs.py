@@ -18,7 +18,7 @@ def run_org_ftp_schedule():
 
     with scheduler.app.app_context():
         from flask import current_app
-        from application.models import Organization, BulkUploadLog, User, Site, Role
+        from application.models import Organization, BulkUploadLog, User, Site, Role, RoleID
         from application.utils import decrypt_mail_password, hash_email
         from application.routes import _process_sites_rows
         from werkzeug.security import generate_password_hash
@@ -138,7 +138,7 @@ def run_org_ftp_schedule():
             # Third pass: deactivate users absent from the CSV.
             # Admin accounts (role_id=1) are excluded to prevent accidental lockout.
             sched_csv_hashes = {hash_email(e, key) for e in csv_emails}
-            for user in User.query.filter(User.status == 'Active', User.role_id != 1).all():
+            for user in User.query.filter(User.status == 'Active', User.role_id != RoleID.ADMIN).all():
                 if user.email_hash not in sched_csv_hashes:
                     user.status = 'Inactive'
 

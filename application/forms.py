@@ -3,6 +3,7 @@ from wtforms import StringField, PasswordField, SubmitField, SelectField, TextAr
 from wtforms.validators import DataRequired, Email, Length, Optional
 from flask_wtf.file import FileField, FileRequired, FileAllowed
 from datetime import datetime
+from .models import TicketStatus
 
 class LoginForm(FlaskForm):
     email = StringField('Email:', validators=[DataRequired(), Email()])
@@ -79,7 +80,7 @@ class TicketContentForm(FlaskForm):
 class TicketForm(FlaskForm):
     title_id = SelectField('Ticket Title', choices=[], validators=[DataRequired()])
     contents = FieldList(FormField(TicketContentForm))
-    tck_status = RadioField('Status', choices=[('1-pending', 'Pending'), ('2-progress', 'In Progress'), ('3-completed', 'Completed')], default='1-pending', validators=[DataRequired()])
+    tck_status = RadioField('Status', choices=TicketStatus.CHOICES, default=TicketStatus.PENDING, validators=[DataRequired()])
     assigned_to_id = SelectField('Assign To', choices=[], coerce=int, validators=[Optional()])
     attachment = FileField('Attach Image')
     escalate = BooleanField('Escalate Ticket')

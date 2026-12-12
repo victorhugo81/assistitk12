@@ -200,7 +200,7 @@ AssistITK12 includes the following security measures:
 - **Login lockout** — accounts are automatically locked for 15 minutes after 5 failed attempts.
 - **Anti-enumeration login responses** — login always shows one generic failure message and always runs a password-hash comparison (against a dummy hash for unknown emails), so neither the message nor the response time reveals whether an account exists, is inactive, or is locked.
 - **Account status enforcement** — inactive users cannot authenticate.
-- **Site-scoped ticket access** — Technicians can only view/edit/comment on/download attachments from tickets at their own site, matching the scoping already applied to the ticket list (enforced centrally via `can_access_ticket()` in `application/routes.py`).
+- **Site-scoped ticket access** — Technicians can only view/edit/comment on/download attachments from tickets at their own site, matching the scoping already applied to the ticket list (enforced centrally via `can_access_ticket()` in `application/routes/common.py`).
 - **CSRF protection** — all forms are protected using Flask-WTF.
 - **Content-Security-Policy with per-request nonces** — inline `<script>` blocks are allowed only via a fresh nonce issued per request; `'unsafe-inline'` is not used for scripts.
 - **Password hashing** — passwords are hashed using werkzeug's secure default (scrypt).
@@ -279,7 +279,7 @@ assistitk12/
 │   ├── __init__.py
 │   ├── models.py
 │   ├── forms.py
-│   ├── routes.py
+│   ├── routes/          # page routes, split by area (one blueprint)
 │   ├── utils.py
 │   ├── email_utils.py
 │   ├── scheduled_jobs.py

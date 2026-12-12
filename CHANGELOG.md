@@ -8,11 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `application/routes.py` (about 2,500 lines) is now the `application/routes/` package, split by area: auth, context, organization, dashboard, users, bulk import, admin, tickets. All routes still use the one `routes` blueprint, so URLs and `url_for('routes.…')` endpoint names are unchanged.
+- Role IDs and ticket statuses now use named constants, `RoleID` and `TicketStatus` in `application/models.py`, instead of bare numbers and strings. No database change.
 - Ticket notification emails (created, assigned, status, escalation, comment) and the "password updated" email are now sent from a background thread pool instead of inside the request, so a slow or unreachable SMTP server no longer delays saving a ticket or comment. Comment notifications to several people share one SMTP connection. Send failures are logged as before. The temporary-password email and the "Test email" button stay synchronous because the caller needs to know whether they succeeded.
 
 ### Security
 - Ticket attachments are no longer stored under `application/static/uploads/attachments/`, which Flask served to anyone without login or rate limiting. They now live in `instance/attachments/` (override with `ATTACHMENT_DIR`) and are reachable only through `/download_attachment/<id>`, which enforces `can_access_ticket()`. Existing files are moved automatically on first startup.
 - Attachment filenames now use a random 128-bit token (`ticket_<id>_<hex>.ext`) instead of the upload timestamp, so they can't be guessed.
+
+### Removed
+- The unused `get_assigned_users()` helper and its `flask_caching` cache, which was never initialized.
 
 ### Fixed
 - Under multi-worker servers (e.g. `gunicorn -w 4`) every worker started its own APScheduler, so the scheduled FTP import ran once per worker at the same time. The scheduler now runs in exactly one process, chosen by a file lock on `instance/scheduler.lock`. Schedule changes saved through any worker reach it via the database within a minute.

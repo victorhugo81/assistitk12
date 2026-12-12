@@ -3,6 +3,30 @@ from flask_login import UserMixin
 from datetime import datetime, timezone
 
 
+class RoleID:
+    """Fixed role IDs, seeded by installation/seed_data.py. Use these instead of bare numbers."""
+    ADMIN = 1
+    SPECIALIST = 2
+    TECHNICIAN = 3
+    TEACHER = 4
+    STAFF = 5
+
+    BUILT_IN = frozenset({ADMIN, SPECIALIST, TECHNICIAN, TEACHER, STAFF})  # can't be edited or deleted
+    TECH = (SPECIALIST, TECHNICIAN)                     # "tech role" staff
+    ALL_TICKETS = (ADMIN, SPECIALIST)                   # see tickets at every site
+    TICKET_STAFF = (ADMIN, SPECIALIST, TECHNICIAN)      # can work tickets / be assigned
+
+
+class TicketStatus:
+    """Values stored in Ticket.tck_status. The number prefix keeps them in workflow order when sorted."""
+    PENDING = '1-pending'
+    IN_PROGRESS = '2-progress'
+    COMPLETED = '3-completed'
+
+    LABELS = {PENDING: 'Pending', IN_PROGRESS: 'In Progress', COMPLETED: 'Completed'}
+    CHOICES = list(LABELS.items())  # (value, label) pairs for forms and filters
+
+
 def _utcnow():
     """Return current UTC time as a naive datetime (compatible with legacy DateTime columns)."""
     return datetime.now(timezone.utc).replace(tzinfo=None)

@@ -1,0 +1,536 @@
+"""
+Tickets: list, add, edit, delete, comments, and file attachments.
+
+Every route that reads or changes one ticket must call can_access_ticket().
+"""
+from flask import render_template, redirect, url_for, request, flash, abort, current_app, send_from_directory, jsonify
+from flask_limiter.util import get_remote_address
+from flask_login import login_required, current_user
+from flask_paginate import Pagination, get_page_args
+from ..models import User, Site, Ticket, Title, Ticket_content, Ticket_attachment, RoleID, TicketStatus
+from ..forms import TicketForm
+from ..utils import validate_file_upload
+from ..email_utils import send_ticket_notification
+from main import db, limiter
+from datetime import datetime, timezone
+import os
+from sqlalchemy import case
+from .common import routes_blueprint, is_admin, can_access_ticket, _new_attachment_filename
+
+
+# *********************************************************************
+# ****************** Tickets Management Page *******************************
+@routes_blueprint.route('/tickets', methods=['GET'])
+@login_required
+def tickets():
+    # Mapping paths to page names
+    page_names = {'/tickets': 'Manage Tickets'}
+    current_path = request.path
+    current_page_name = page_names.get(current_path, 'Unknown Page')
+
+    # Get query parameters
+    site_filter = request.args.get('site_filter', '')
+    status_filter = request.args.get('status_filter', '').strip()
+    assigned_user_filter = request.args.get('assigned_user_filter', '')
+    category_filter = request.args.get('category_filter', '')
+
+    # Fetch the current user's role and site information
+    current_user_role_id = current_user.role_id  
+    current_user_site_id = current_user.site_id  
+
+    # Start the query with explicit joins
+    query = Ticket.query.join(User, Ticket.user_id == User.id).join(Site, Site.id == User.site_id)
+
+    # Apply role-specific filtering
+    if current_user_role_id == RoleID.TECHNICIAN:
+        query = query.filter(Site.id == current_user_site_id)
+    elif current_user_role_id not in RoleID.TICKET_STAFF:
+        query = query.filter(Site.id == current_user_site_id, Ticket.user_id == current_user.id)
+
+    # Apply site filter if provided
+    if site_filter:
+        try:
+            query = query.filter(Site.id == int(site_filter))
+        except ValueError:
+            pass
+
+    # Apply status filter
+    if status_filter:
+        query = query.filter(Ticket.tck_status == status_filter)
+    
+    # Apply assigned user filter
+    if assigned_user_filter:
+        try:
+            query = query.filter(Ticket.assigned_to_id == int(assigned_user_filter))
+        except ValueError:
+            pass
+
+    # Apply category (ticket title) filter
+    if category_filter:
+        try:
+            query = query.filter(Ticket.title_id == int(category_filter))
+        except ValueError:
+            pass
+
+    # Pagination setup
+    page, per_page, offset = get_page_args(page_parameter="page", per_page_parameter="per_page")
+    total = query.count()
+
+    # Sorting logic
+    order_by_clause = [
+        case(
+            # Priority 1: Open and escalated (highest priority)
+            ((Ticket.tck_status == "1-pending") & (Ticket.escalated == 1), 1),
+            # Priority 2: In progress and escalated
+            ((Ticket.tck_status == "2-progress") & (Ticket.escalated == 1), 2),
+            # Priority 3: Open and not escalated
+            ((Ticket.tck_status == "1-pending") & (Ticket.escalated == 0), 3),
+            # Priority 4: In progress and not escalated
+            ((Ticket.tck_status == "2-progress") & (Ticket.escalated == 0), 4),
+            # Default case
+            else_=5
+        ),
+        Ticket.created_at.desc()  # For tickets with same priority, sort by most recent
+    ]
+
+    # Apply ordering
+    tickets = query.order_by(*order_by_clause).offset(offset).limit(per_page).all()
+
+    # Fetch sites for the dropdown
+    if current_user_role_id in RoleID.ALL_TICKETS:
+        sites = Site.query.order_by(Site.site_name).all()
+    else:
+        sites = Site.query.filter_by(id=current_user_site_id).order_by(Site.site_name).all()
+
+    status_choices = TicketStatus.CHOICES
+
+    # Users who can be assigned tickets (admin, specialist, technician), for the assigned-user filter in tickets.html
+    assigned_users = User.query.filter(User.role_id.in_(RoleID.TICKET_STAFF)).order_by(User.first_name).all()
+
+    # Fetch ticket titles for the category filter - tickets.html
+    categories = Title.query.order_by(Title.title_name).all()
+
+    # Pagination setup - tickets.html
+    pagination = Pagination(page=page, per_page=per_page, total=total, css_framework='bootstrap5')
+
+    return render_template(
+        'tickets.html',
+        tickets=tickets,
+        pagination=pagination,
+        per_page=per_page,
+        total=total,
+        current_path=current_path,
+        current_page_name=current_page_name,
+        statuses=status_choices,
+        sites=sites,
+        assigned_users=assigned_users,  # Pass filtered users
+        categories=categories
+    )
+
+
+
+
+
+
+
+# ****************** Add Ticket Page *******************************
+@routes_blueprint.route('/add_ticket', methods=['GET', 'POST'])
+@login_required
+def add_ticket():
+    # Mapping paths to page names
+    page_names = {'/add_ticket': 'New Tickets'}
+    current_path = request.path
+    current_page_name = page_names.get(current_path, 'Unknown Page')
+
+    form = TicketForm()
+    titles = Title.query.order_by(Title.title_name).all()  # Get all titles sorted by name
+    tech_users = User.query.filter(User.role_id.in_(RoleID.TECH)).all()
+    form.title_id.choices = [(title.id, title.title_name) for title in titles]
+    form.assigned_to_id.choices = [(user.id, user.get_full_name()) for user in tech_users]
+    
+    if form.validate_on_submit():
+        # Ensure site_id is set based on the logged-in user's site_id
+        site_id = current_user.site_id  # Use current user's site_id directly
+        # Find a user with role_id=3 in the same site to auto-assign
+        assignee = User.query.filter_by(role_id=RoleID.TECHNICIAN, site_id=site_id).first()
+        # Create new ticket
+        ticket = Ticket(
+            title_id=form.title_id.data,
+            tck_status="1-pending",  # Ensure it's always 'Pending'
+            assigned_to_id=assignee.id if assignee else None,
+            escalated = 0,
+            user_id=current_user.id,
+            site_id=site_id,  # Assign site_id directly from current_user
+            created_at=datetime.now(timezone.utc)
+        )
+        db.session.add(ticket)
+        db.session.flush()
+        
+    # Handle file upload
+        uploaded_file = request.files.get('attachment')
+        if uploaded_file and uploaded_file.filename:
+            is_valid, error_message = validate_file_upload(uploaded_file)
+            if not is_valid:
+                flash(error_message, 'error')
+                return redirect(request.url)
+
+            file_ext = os.path.splitext(uploaded_file.filename)[1].lower()
+            filename = _new_attachment_filename(ticket.id, file_ext)
+            upload_folder = current_app.config['UPLOAD_ATTACHMENT']
+            os.makedirs(upload_folder, exist_ok=True)
+            filepath = os.path.join(upload_folder, filename)
+
+            # Save the file to disk
+            uploaded_file.save(filepath)
+
+            # Verify the file was saved correctly
+            if not os.path.exists(filepath) or os.path.getsize(filepath) == 0:
+                flash('Failed to save attachment (empty file)', 'error')
+                return redirect(request.url)
+
+            # Check if this attachment already exists (prevent duplicates)
+            existing_attachment = Ticket_attachment.query.filter_by(
+                ticket_id=ticket.id,
+                attach_image=filename
+            ).first()
+
+            if not existing_attachment:  # Only add if it doesn't exist
+                new_attachment = Ticket_attachment(
+                    ticket_id=ticket.id,
+                    attach_image=filename,
+                    uploaded_at=datetime.now(timezone.utc),
+                    user_id=current_user.id
+                )
+                db.session.add(new_attachment)
+            else:
+                flash('This attachment already exists.', 'warning')
+
+        # Add initial comment (if any)
+        initial_comment = request.form.get('initial_comment')
+        if initial_comment:
+            new_content = Ticket_content(
+                ticket_id=ticket.id,
+                content=initial_comment,
+                cnt_created_at=datetime.now(timezone.utc),
+                user_id=current_user.id
+            )
+            db.session.add(new_content)
+
+        # Commit all changes at once
+        db.session.commit()
+        send_ticket_notification('created', ticket, initial_comment=initial_comment or '')
+        flash('Ticket created successfully!', 'success')
+        return redirect(url_for('routes.tickets'))
+    
+    return render_template('add_ticket.html', form=form, titles=titles, 
+        current_path=current_path,
+        current_page_name=current_page_name
+        )
+
+
+
+
+@routes_blueprint.route('/download_attachment/<int:attachment_id>')
+@login_required
+def download_attachment(attachment_id):
+    attachment = Ticket_attachment.query.get_or_404(attachment_id)
+    ticket = Ticket.query.get_or_404(attachment.ticket_id)
+
+    if not can_access_ticket(ticket):
+        abort(403)
+
+    filename = attachment.attach_image.split('/')[-1]
+    upload_folder = current_app.config['UPLOAD_ATTACHMENT']
+
+    file_path = os.path.join(upload_folder, filename)
+    if not os.path.exists(file_path):
+        current_app.logger.error(f"Attachment not found at: {file_path}")
+        flash('File not found.', 'error')
+        return redirect(url_for('routes.tickets'))
+
+    return send_from_directory(upload_folder, filename, as_attachment=True)
+
+
+# ****************** Delete attachment Page *******************************
+@routes_blueprint.route('/delete_attachment/<int:attachment_id>', methods=['POST'])
+@login_required
+def delete_attachment(attachment_id):
+    current_app.logger.info(f"Delete attachment request - Attachment ID: {attachment_id}, User: {current_user.id}")
+    
+    # Find attachment
+    attachment = db.session.get(Ticket_attachment, attachment_id)
+    if not attachment:
+        flash('Attachment not found.', 'danger')
+        return redirect(url_for('routes.index'))
+
+    # Get ticket id for redirect
+    ticket_id = attachment.ticket_id
+
+    # Check permissions (site-scoped access, or whoever uploaded the attachment)
+    ticket = db.session.get(Ticket, ticket_id)
+    if not (can_access_ticket(ticket) or current_user.id == attachment.user_id):
+        flash('You do not have permission to delete this attachment.', 'danger')
+        return redirect(url_for('routes.edit_ticket', ticket_id=ticket_id))
+    
+    try:
+        # Get filename for file deletion
+        if '/' in attachment.attach_image:
+            filename = attachment.attach_image.split('/')[-1]
+        else:
+            filename = attachment.attach_image
+        
+        # Get filepath
+        file_path = os.path.join(current_app.config['UPLOAD_ATTACHMENT'], filename)
+        current_app.logger.debug(f"Attempting to delete file: {file_path}")
+        
+        # Delete physical file if it exists
+        if os.path.exists(file_path):
+            os.remove(file_path)
+            current_app.logger.info(f"File deleted successfully: {file_path}")
+        
+        # Delete database record
+        db.session.delete(attachment)
+        ticket.updated_at = datetime.now(timezone.utc)  # Update ticket timestamp
+        db.session.commit()
+        current_app.logger.info(f"Attachment {attachment_id} deleted from database")
+        
+        flash('Attachment deleted successfully.', 'success')
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"Error deleting attachment {attachment_id}: {str(e)}")
+        flash('Error deleting attachment.', 'danger')
+    
+    return redirect(url_for('routes.edit_ticket', ticket_id=ticket_id))
+
+
+
+
+# ****************** edit Ticket Page *******************************
+@routes_blueprint.route('/edit_ticket/<int:ticket_id>', methods=['GET', 'POST'])
+@login_required
+def edit_ticket(ticket_id):
+    current_path = request.path
+    current_page_name = 'Manage Ticket'
+
+    ticket = Ticket.query.options(db.joinedload(Ticket.contents)).get_or_404(ticket_id)
+
+    # Permission check
+    if not can_access_ticket(ticket):
+        flash('You do not have permission to edit this ticket.', 'danger')
+        return redirect(url_for('routes.tickets'))
+
+    form = TicketForm(obj=ticket)
+    titles = Title.query.all()
+    tech_users = User.query.filter(User.role_id.in_(RoleID.TECH)).all()
+    form.title_id.choices = [(title.id, title.title_name) for title in titles]
+    form.assigned_to_id.choices = [(user.id, user.get_full_name()) for user in tech_users]
+    form.escalate.data = ticket.escalated
+
+    if form.validate_on_submit():
+        changes_made = False
+
+        # Capture old values before any changes for email notifications
+        old_status = ticket.tck_status
+        old_assigned_to_id = ticket.assigned_to_id
+        old_escalated = bool(ticket.escalated)
+
+        # Check for changes in ticket fields
+        if ticket.title_id != form.title_id.data:
+            ticket.title_id = form.title_id.data
+            changes_made = True
+        if ticket.tck_status != form.tck_status.data:
+            ticket.tck_status = form.tck_status.data
+            changes_made = True
+        if ticket.assigned_to_id != form.assigned_to_id.data:
+            ticket.assigned_to_id = form.assigned_to_id.data
+            changes_made = True
+
+        # Only Admin, Specialist, and Technician can escalate/de-escalate
+        if current_user.role_id in RoleID.TICKET_STAFF:
+            if 'escalate' in request.form:
+                escalate_value = request.form.get('escalate') == '1'
+            else:
+                escalate_value = False
+
+            if ticket.escalated != escalate_value:
+                ticket.escalated = escalate_value
+                changes_made = True
+                flash(f'Ticket {"escalated" if ticket.escalated else "de-escalated"} successfully!', 'success')
+
+            
+        # Handle file upload
+        uploaded_file = request.files.get('attachment')
+        if uploaded_file and uploaded_file.filename != '':
+            is_valid, error_message = validate_file_upload(uploaded_file)
+            if not is_valid:
+                flash(error_message, 'error')
+                return redirect(request.url)
+
+            file_ext = os.path.splitext(uploaded_file.filename)[1].lower()
+            filename = _new_attachment_filename(ticket.id, file_ext)
+            upload_folder = current_app.config['UPLOAD_ATTACHMENT']
+            os.makedirs(upload_folder, exist_ok=True)
+            filepath = os.path.join(upload_folder, filename)
+            
+            try:
+                uploaded_file.save(filepath)
+                # Verify file was saved
+                if not os.path.exists(filepath) or os.path.getsize(filepath) == 0:
+                    raise Exception("File saved as 0 bytes")
+                    
+                new_attachment = Ticket_attachment(
+                    ticket_id=ticket.id,
+                    attach_image=filename,
+                    uploaded_at=datetime.now(timezone.utc),
+                    user_id=current_user.id
+                )
+                db.session.add(new_attachment)
+                changes_made = True
+                flash('Attachment added successfully!', 'success')
+                
+            except Exception as e:
+                current_app.logger.error(f"File save failed for ticket {ticket.id}: {e}", exc_info=True)
+                flash('Failed to save attachment. Please try again.', 'danger')
+                if os.path.exists(filepath):
+                    os.remove(filepath)
+                return redirect(request.url)
+
+        # Add ticket contents (text-based)
+        new_comments = [
+            Ticket_content(
+                ticket_id=ticket.id,
+                content=subform.content.data,
+                cnt_created_at=datetime.now(timezone.utc),
+                user_id=current_user.id
+            ) for subform in form.contents.entries if subform.content.data
+        ]
+
+        if new_comments:
+            db.session.add_all(new_comments)
+            changes_made = True
+
+        if changes_made:
+            ticket.updated_at = datetime.now(timezone.utc)
+            db.session.add(ticket)
+            db.session.commit()
+
+            # Send email notifications for each change
+            if ticket.tck_status != old_status:
+                send_ticket_notification('status', ticket,
+                                         old_status=old_status,
+                                         new_status=ticket.tck_status)
+            if ticket.assigned_to_id != old_assigned_to_id:
+                new_assignee = db.session.get(User, ticket.assigned_to_id) if ticket.assigned_to_id else None
+                send_ticket_notification('assigned', ticket, new_assignee=new_assignee)
+            if bool(ticket.escalated) != old_escalated:
+                send_ticket_notification('escalated', ticket, escalated=bool(ticket.escalated))
+            if new_comments:
+                send_ticket_notification('comment', ticket, commenter=current_user,
+                                         comment_text=new_comments[-1].content)
+
+            flash('Ticket updated successfully!', 'success')
+        else:
+            flash('No changes detected to update.', 'warning')
+
+        return redirect(request.url)  # Stay on the same page after the changes
+    return render_template('edit_ticket.html', form=form, ticket=ticket,
+        current_path=current_path,
+        current_page_name=current_page_name
+        )
+
+
+
+
+# ****************** Add Comment (AJAX) *******************************
+@routes_blueprint.route('/add_comment/<int:ticket_id>', methods=['POST'])
+@limiter.limit("20 per minute", key_func=get_remote_address)
+@login_required
+def add_comment(ticket_id):
+    ticket = Ticket.query.get_or_404(ticket_id)
+
+    if not can_access_ticket(ticket):
+        return jsonify({'success': False, 'message': 'Permission denied'}), 403
+
+    content = request.form.get('content', '').strip()
+    if not content:
+        return jsonify({'success': False, 'message': 'Comment cannot be empty'}), 400
+
+    try:
+        comment = Ticket_content(
+            ticket_id=ticket.id,
+            content=content,
+            cnt_created_at=datetime.now(timezone.utc),
+            user_id=current_user.id
+        )
+        db.session.add(comment)
+        ticket.updated_at = datetime.now(timezone.utc)
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"add_comment failed: {e}")
+        return jsonify({'success': False, 'message': 'Database error saving comment'}), 500
+
+    send_ticket_notification('comment', ticket, commenter=current_user, comment_text=content)
+
+    return jsonify({
+        'success': True,
+        'comment': {
+            'author': current_user.get_full_name(),
+            'date': comment.cnt_created_at.strftime('%m-%d-%Y %H:%M'),
+            'content': content
+        }
+    })
+
+
+# ****************** Delete Ticket Page *******************************
+@routes_blueprint.route('/delete_ticket/<int:ticket_id>', methods=['POST'])
+@login_required
+def delete_ticket(ticket_id):
+    is_admin()  # Ensure only admins can access this route
+    ticket = Ticket.query.get_or_404(ticket_id)
+
+    try:
+        # Log ticket deletion
+        current_app.logger.info(f"Deleting ticket ID: {ticket_id} by user: {current_user.id}")
+        
+        # Get all attachments for this ticket
+        attachments = Ticket_attachment.query.filter_by(ticket_id=ticket_id).all()
+        current_app.logger.debug(f"Found {len(attachments)} attachments to delete for ticket {ticket_id}")
+
+        for attachment in attachments:
+            if attachment.attach_image:
+                # Extract filename safely
+                filename = attachment.attach_image.split('/')[-1] if '/' in attachment.attach_image else attachment.attach_image
+                
+                # Construct full file path
+                file_path = os.path.join(current_app.config['UPLOAD_ATTACHMENT'], filename)
+                current_app.logger.debug(f"Attempting to delete file: {file_path}")
+                
+                # Verify and delete file
+                if os.path.exists(file_path):
+                    try:
+                        os.remove(file_path)
+                        current_app.logger.info(f"File deleted successfully: {file_path}")
+                    except OSError as e:
+                        current_app.logger.error(f"Error deleting file {file_path}: {str(e)}")
+                        raise  # Re-raise to trigger rollback
+                else:
+                    current_app.logger.warning(f"File not found: {file_path} (may have been deleted already)")
+                
+                # Delete attachment record
+                db.session.delete(attachment)
+                current_app.logger.debug(f"Attachment {attachment.id} marked for deletion")
+
+        # Delete the ticket
+        db.session.delete(ticket)
+        db.session.commit()
+        current_app.logger.info(f"Ticket {ticket_id} and attachments deleted successfully")
+        
+        flash('Ticket and all attachments deleted successfully', 'success')
+        return redirect(url_for('routes.tickets'))
+        
+    except Exception as e:
+        db.session.rollback()
+        current_app.logger.error(f"Error deleting ticket {ticket_id}: {str(e)}", exc_info=True)
+        flash('An error occurred while deleting the ticket. Please try again.', 'danger')
+        return redirect(url_for('routes.tickets'))
